@@ -5,6 +5,7 @@
 //! installer only after the webview has saved everything. See docs/ARCHITECTURE.md ADR-004
 //! and docs/PRIVACY.md. Requests carry no journal data; nothing here logs.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
-use crate::commands::Database;
+use crate::commands::{DataDir, Database};
 use crate::standalone::ExitAllowed;
 
 /// Platforms with published packages: the universal macOS app serves both Mac architectures,
@@ -315,14 +316,26 @@ pub async fn install_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     verified: State<'_, VerifiedPackage>,
     database: State<'_, Database>,
+    data_dir: State<'_, DataDir>,
     exit: State<'_, ExitAllowed>,
 ) -> Result<InstallResult, ()> {
+    let Ok(dir) = &data_dir.0 else {
+        return Ok(InstallResult::Failed {
+            reason: InstallFailure::Journal,
+            detail: "The journal folder is unavailable. Nothing was installed.".into(),
+        });
+    };
+    let marker = Marker {
+        path: marker_path(dir),
+        from: app.package_info().version.to_string(),
+    };
     let result = install(
         &lock,
         &pending,
         &verified,
         &database.0,
         &exit.0,
+        &marker,
         |update, bytes| update.install(bytes),
     );
     if matches!(result, InstallResult::Restarting { .. }) {
@@ -339,6 +352,7 @@ fn install<F>(
     verified: &VerifiedPackage,
     database: &Mutex<Result<Connection, String>>,
     exit: &AtomicBool,
+    marker: &Marker,
     handoff: F,
 ) -> InstallResult
 where
@@ -365,6 +379,13 @@ where
             detail,
         };
     }
+    // Only the expected version is recorded, so the next launch can tell whether it really changed.
+    if let Err(error) = marker.write(version) {
+        return InstallResult::Failed {
+            reason: InstallFailure::Journal,
+            detail: format!("The update could not be recorded ({error}). Nothing was installed."),
+        };
+    }
     match handoff(&update, bytes) {
         Ok(()) => {
             // The journal is saved, so the restart may pass the close guard.
@@ -373,10 +394,92 @@ where
                 version: version.clone(),
             }
         }
-        Err(error) => InstallResult::Failed {
-            reason: InstallFailure::Install,
-            detail: error.to_string(),
-        },
+        Err(error) => {
+            // Failed before exit: nothing changed, so there is nothing to confirm on the next launch.
+            let _ = std::fs::remove_file(&marker.path);
+            InstallResult::Failed {
+                reason: InstallFailure::Install,
+                detail: error.to_string(),
+            }
+        }
+    }
+}
+
+/// The expected version, written beside the journal just before handoff. Nothing else is stored.
+pub struct Marker {
+    path: PathBuf,
+    from: String,
+}
+impl Marker {
+    fn write(&self, version: &str) -> std::io::Result<()> {
+        let body = serde_json::json!({ "version": version, "from": self.from }).to_string();
+        std::fs::write(&self.path, body)
+    }
+}
+fn marker_path(dir: &Path) -> PathBuf {
+    dir.join("update-pending.json")
+}
+
+/// What the last install attempt led to, reported once.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum UpdateOutcome {
+    /// No attempt to report, or the journal is not open yet (the attempt is reported once it is).
+    None,
+    /// The running version is the one installed, and the journal opened.
+    Installed { version: String },
+    /// The installer was cancelled or refused, the exit was interrupted, or another version is running.
+    NotInstalled {
+        version: String,
+        current_version: String,
+    },
+}
+
+#[tauri::command]
+pub fn update_outcome<R: Runtime>(
+    app: AppHandle<R>,
+    data_dir: State<'_, DataDir>,
+    database: State<'_, Database>,
+) -> UpdateOutcome {
+    let Ok(dir) = &data_dir.0 else {
+        return UpdateOutcome::None;
+    };
+    let ready = database.0.lock().unwrap_or_else(|e| e.into_inner()).is_ok();
+    outcome(
+        &marker_path(dir),
+        &app.package_info().version.to_string(),
+        ready,
+    )
+}
+
+/// Downloading or exiting alone never counts: success needs the expected version running and an open
+/// journal. The marker is removed whenever an outcome is reported, so it is announced only once.
+fn outcome(marker: &Path, current: &str, journal_ready: bool) -> UpdateOutcome {
+    let Ok(body) = std::fs::read_to_string(marker) else {
+        return UpdateOutcome::None;
+    };
+    let expected = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| value["version"].as_str().map(str::to_owned));
+    let Some(version) = expected else {
+        let _ = std::fs::remove_file(marker);
+        return UpdateOutcome::None;
+    };
+    if !journal_ready {
+        return UpdateOutcome::None;
+    }
+    let _ = std::fs::remove_file(marker);
+    if version == current {
+        UpdateOutcome::Installed { version }
+    } else {
+        UpdateOutcome::NotInstalled {
+            version,
+            current_version: current.into(),
+        }
     }
 }
 
@@ -783,6 +886,21 @@ mod tests {
         assert_eq!(fetch(None).0, DownloadResult::NothingToDownload);
     }
 
+    /// A marker file in its own temporary folder, so parallel tests never share one.
+    fn marker() -> Marker {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "terminal-marker-synthetic-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Marker {
+            path: marker_path(&dir),
+            from: "2.0.1".into(),
+        }
+    }
+
     /// A synthetic journal in its own folder, opened the way the app opens it.
     fn journal(label: &str) -> (std::path::PathBuf, Mutex<Result<Connection, String>>) {
         let dir = std::env::temp_dir().join(format!(
@@ -831,6 +949,7 @@ mod tests {
             &verified,
             &database,
             &exit,
+            &marker(),
             |update, bytes| {
                 // At handoff the main file holds every commit and the WAL is empty.
                 assert_eq!(update.version, "2.1.0");
@@ -865,11 +984,19 @@ mod tests {
         let (pending, verified) = ready();
         let exit = AtomicBool::new(false);
         let lock = UpdateLock::default();
-        let result = install(&lock, &pending, &verified, &database, &exit, |_, _| {
-            Err(Error::Io(std::io::Error::other(
-                "synthetic installer refusal",
-            )))
-        });
+        let result = install(
+            &lock,
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            &marker(),
+            |_, _| {
+                Err(Error::Io(std::io::Error::other(
+                    "synthetic installer refusal",
+                )))
+            },
+        );
         assert_eq!(failure(&result), Some(&InstallFailure::Install));
         assert!(!exit.load(Ordering::SeqCst));
         assert!(verified.0.lock().unwrap().is_some());
@@ -900,6 +1027,7 @@ mod tests {
             &changed,
             &database,
             &exit,
+            &marker(),
             |update, bytes| update.install(bytes),
         );
         assert_eq!(failure(&result), Some(&InstallFailure::Install));
@@ -930,6 +1058,7 @@ mod tests {
             &verified,
             &database,
             &exit,
+            &marker(),
             never,
         );
         assert_eq!(failure(&open), Some(&InstallFailure::Journal));
@@ -969,6 +1098,7 @@ mod tests {
             &verified,
             &database,
             &exit,
+            &marker(),
             never,
         );
         assert_eq!(failure(&busy), Some(&InstallFailure::Journal));
@@ -983,6 +1113,7 @@ mod tests {
             &verified,
             &database,
             &exit,
+            &marker(),
             |_, _| Ok(()),
         );
         assert!(matches!(retried, InstallResult::Restarting { .. }));
@@ -1004,6 +1135,7 @@ mod tests {
             &verified,
             &closed,
             &exit,
+            &marker(),
             never,
         );
         assert_eq!(failure(&result), Some(&InstallFailure::Journal));
@@ -1011,19 +1143,19 @@ mod tests {
         let lock = UpdateLock::default();
         let held = lock.try_hold().unwrap();
         assert_eq!(
-            install(&lock, &pending, &verified, &closed, &exit, never),
+            install(&lock, &pending, &verified, &closed, &exit, &marker(), never),
             InstallResult::Busy
         );
         drop(held);
 
         let other = VerifiedPackage(Mutex::new(Some(("2.0.9".into(), PACKAGE.to_vec()))));
         assert_eq!(
-            install(&lock, &pending, &other, &closed, &exit, never),
+            install(&lock, &pending, &other, &closed, &exit, &marker(), never),
             InstallResult::NothingToInstall
         );
         let empty = VerifiedPackage::default();
         assert_eq!(
-            install(&lock, &pending, &empty, &closed, &exit, never),
+            install(&lock, &pending, &empty, &closed, &exit, &marker(), never),
             InstallResult::NothingToInstall
         );
         assert_eq!(
@@ -1033,6 +1165,125 @@ mod tests {
             })
             .unwrap(),
             json!({ "status": "failed", "reason": "journal", "detail": "x" })
+        );
+    }
+
+    #[test]
+    fn only_the_expected_version_is_recorded_and_only_while_a_handoff_can_still_finish() {
+        let (dir, database) = journal("marker");
+        let (pending, verified) = ready();
+        let exit = AtomicBool::new(false);
+        let recorded_here = marker();
+        let refused = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            &recorded_here,
+            |_, _| {
+                Err(Error::Io(std::io::Error::other(
+                    "synthetic installer refusal",
+                )))
+            },
+        );
+        assert_eq!(failure(&refused), Some(&InstallFailure::Install));
+        assert!(
+            !recorded_here.path.exists(),
+            "an immediate failure leaves nothing to confirm"
+        );
+
+        let handed = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            &recorded_here,
+            |_, _| {
+                assert!(
+                    recorded_here.path.exists(),
+                    "recorded before the installer runs"
+                );
+                Ok(())
+            },
+        );
+        assert!(matches!(handed, InstallResult::Restarting { .. }));
+        let recorded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&recorded_here.path).unwrap()).unwrap();
+        assert_eq!(recorded, json!({ "version": "2.1.0", "from": "2.0.1" }));
+
+        let closed = Mutex::new(Err("synthetic open failure".to_string()));
+        let other = marker();
+        install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &closed,
+            &exit,
+            &other,
+            |_, _| Ok(()),
+        );
+        assert!(!other.path.exists(), "a refused journal records nothing");
+        drop(database);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_next_launch_reports_success_only_for_the_expected_version_and_only_once() {
+        let marker = marker();
+        assert_eq!(outcome(&marker.path, "2.1.0", true), UpdateOutcome::None);
+        marker.write("2.1.0").unwrap();
+        assert_eq!(
+            outcome(&marker.path, "2.1.0", true),
+            UpdateOutcome::Installed {
+                version: "2.1.0".into()
+            }
+        );
+        assert_eq!(outcome(&marker.path, "2.1.0", true), UpdateOutcome::None);
+    }
+
+    #[test]
+    fn a_cancelled_installer_or_interrupted_exit_is_reported_once_as_not_installed() {
+        // The old version is still running (installer cancelled, refused, or the exit never finished),
+        // or a different version came back: either way the update did not happen.
+        for current in ["2.0.1", "2.0.9"] {
+            let marker = marker();
+            marker.write("2.1.0").unwrap();
+            assert_eq!(
+                outcome(&marker.path, current, true),
+                UpdateOutcome::NotInstalled {
+                    version: "2.1.0".into(),
+                    current_version: current.into()
+                }
+            );
+            assert_eq!(outcome(&marker.path, current, true), UpdateOutcome::None);
+        }
+    }
+
+    #[test]
+    fn an_unopened_journal_postpones_the_report_and_a_damaged_record_is_dropped() {
+        let marker = marker();
+        marker.write("2.1.0").unwrap();
+        // Success is not announced while the journal cannot open; the journal's own error shows instead.
+        assert_eq!(outcome(&marker.path, "2.1.0", false), UpdateOutcome::None);
+        assert!(marker.path.exists());
+        assert_eq!(
+            outcome(&marker.path, "2.1.0", true),
+            UpdateOutcome::Installed {
+                version: "2.1.0".into()
+            }
+        );
+        std::fs::write(&marker.path, "not json").unwrap();
+        assert_eq!(outcome(&marker.path, "2.1.0", true), UpdateOutcome::None);
+        assert!(!marker.path.exists());
+        assert_eq!(
+            serde_json::to_value(UpdateOutcome::NotInstalled {
+                version: "2.1.0".into(),
+                current_version: "2.0.1".into()
+            })
+            .unwrap(),
+            json!({ "status": "notInstalled", "version": "2.1.0", "currentVersion": "2.0.1" })
         );
     }
 }

@@ -46,3 +46,18 @@ export async function finishComposition(): Promise<void> {
   if (active instanceof HTMLElement) active.blur();
   await new Promise(resolve => setTimeout(resolve, 50));
 }
+
+/** What the last install attempt led to, from the native `update_outcome` command after a restart (UPD-06). */
+export type UpdateOutcome =
+  | { status: 'none' }
+  | { status: 'installed'; version: string }
+  | { status: 'notInstalled'; version: string; currentVersion: string };
+
+/** The notice shown once after a restart, or null when there is nothing to report. */
+export function describeOutcome(outcome: UpdateOutcome): string | null {
+  switch (outcome.status) {
+    case 'installed': return `Terminal ${outcome.version} is installed. Your journal opened normally.`;
+    case 'notInstalled': return `The update to Terminal ${outcome.version} did not finish. Terminal ${outcome.currentVersion} is still installed, and your journal and backups are unchanged. Check for updates again in Settings, or download ${outcome.version} by hand from the releases page.`;
+    default: return null;
+  }
+}

@@ -10,6 +10,7 @@ Inventory and rules for UPD-04 (#74). Everything listed here must still be in pl
 | --- | --- | --- |
 | Journal database `journal.sqlite3`, with `-wal` and `-shm` while open | macOS `~/Library/Application Support/com.arlecchino.terminal/`; Windows `%APPDATA%\com.arlecchino.terminal\` | config (identifier); observed on macOS ([VALIDATION-T06-T08](VALIDATION-T06-T08.md)) and Windows ([VALIDATION-T33](VALIDATION-T33.md)) |
 | Pre-restore copies `backups/before-restore-<ms>.json` | `backups/` inside the same folder | code (`commands.rs`) |
+| Update record `update-pending.json` (from 2.1.0): `{"version", "from"}` only, written just before installer handoff | Same folder | code (`updates.rs`, UPD-06). It never blocks opening the journal; a damaged file is dropped |
 | Entries: `id`, `entry_number`, `title`, `revision`, schema-1 Tiptap JSON `content` (with title formatting attributes), `created_at`, `updated_at` | `entries` table | schema `0001_initial.sql` |
 | Next entry number, so deleted numbers are never reused | `entry_sequence.next_number` | schema |
 | Last-opened entry (selection) | `settings` key `last_entry` | code (`journal.rs`) |

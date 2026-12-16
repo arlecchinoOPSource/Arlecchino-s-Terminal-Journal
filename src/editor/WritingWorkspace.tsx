@@ -21,6 +21,7 @@ import { FormattingToolbar } from './FormattingToolbar';
 import { ariaShortcut, isMacPlatform, shortcutLabel } from '../domain/shortcuts';
 import { sounds } from '../audio/sounds';
 import { useTypingSounds } from '../audio/useTypingSounds';
+import { describeOutcome, type UpdateOutcome } from '../domain/update-install';
 
 const mac=isMacPlatform();
 const entryDate=(ms:number)=>new Date(ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}).toUpperCase();
@@ -43,6 +44,13 @@ export function WritingWorkspace({onReadiness}:{onReadiness?:(readiness:Readines
   const [backup,setBackup]=useState<BackupStatus>({kind:'idle'});
   const [preview,setPreview]=useState<RestorePreview|null>(null);
   const [notice,setNotice]=useState<string|null>(null);
+  // After an update restart, say once whether it worked; only once the journal has opened (UPD-06).
+  const outcomeChecked=useRef(false);
+  useEffect(()=>{
+    if(!state.ready||outcomeChecked.current||!isTauri())return;
+    outcomeChecked.current=true;
+    void invoke<UpdateOutcome>('update_outcome').then(outcome=>{const text=describeOutcome(outcome);if(text)setNotice(text);},()=>{});
+  },[state.ready]);
   async function exportBackup(){
     setBackup({kind:'working',message:'Saving pending writing…'});
     try {

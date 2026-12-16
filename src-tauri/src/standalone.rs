@@ -107,7 +107,8 @@ pub fn run() {
             crate::updates::app_version,
             crate::updates::check_for_update,
             crate::updates::download_update,
-            crate::updates::install_update
+            crate::updates::install_update,
+            crate::updates::update_outcome
         ])
         .setup(|app| {
             let directory = app
