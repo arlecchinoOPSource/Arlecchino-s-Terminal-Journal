@@ -44,6 +44,8 @@ UPD-08 (#78) automates this sequence. Until it lands, these are the rules the wo
 
 ## Signing and notarization
 
+This section covers operating-system signing. Updater package signing is separate: see [UPDATER_SIGNING.md](UPDATER_SIGNING.md).
+
 Without signing secrets the builds still work, with these limits:
 
 - **macOS** apps are ad-hoc signed and not notarized. Gatekeeper blocks them on first open; the person must right-click → Open, or allow them in System Settings → Privacy & Security.
