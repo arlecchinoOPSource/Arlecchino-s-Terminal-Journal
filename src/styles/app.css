@@ -256,11 +256,15 @@ option { background: var(--panel-2); color: var(--text); }
 .settings-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .popover .settings-status { margin: 12px 0 0; color: var(--muted); font-size: .75rem; }
 .popover .settings-error { color: var(--danger); }
-.settings-keys dl { margin: 0; font-size: .75rem; }
-.settings-keys dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
-.settings-keys dt { color: var(--text-2); }
-.settings-keys dd { margin: 0; color: var(--phosphor); text-align: right; font-variant-numeric: tabular-nums; }
+.settings-keys dl, .settings-facts { margin: 0; font-size: .75rem; }
+.settings-keys dl > div, .settings-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.settings-keys dt, .settings-facts dt { color: var(--text-2); }
+.settings-keys dd, .settings-facts dd { margin: 0; color: var(--phosphor); text-align: right; font-variant-numeric: tabular-nums; }
 .settings-data { margin-top: 8px; }
+.settings-facts { margin-bottom: 10px; }
+/* Release notes are plain text from the signed feed; long lines wrap, nothing is rendered as markup. */
+.settings-notes { margin: 0 0 10px; max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font-size: .75rem; }
+.settings-software progress { width: 100%; margin-bottom: 10px; accent-color: var(--phosphor); }
 .settings-data-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .settings-about { margin: 14px 0 0; padding: 0 16px 14px; border-top: 1px solid var(--line-2); }
 .settings-about p:last-child { margin: 0; color: var(--text-2); font: .8125rem/1.6 var(--font-writing); }

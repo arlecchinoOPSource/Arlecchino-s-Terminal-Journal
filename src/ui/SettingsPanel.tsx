@@ -5,11 +5,11 @@ import { applyMotion, motionRepository, startupRepository } from '../persistence
 import { DEFAULT_STARTUP_SCREEN, type StartupScreen } from '../domain/startup';
 import { DEFAULT_PREFERENCES, FONT_SIZE_RANGE, LINE_SPACINGS, WRITING_FONTS, WRITING_WIDTHS, type Preferences, type WritingFont } from '../domain/preferences';
 
-type Props = { preferences: Preferences; error: string | null; onChange: (patch: Partial<Preferences>) => void; data?: ReactNode; children?: ReactNode };
+type Props = { preferences: Preferences; error: string | null; onChange: (patch: Partial<Preferences>) => void; data?: ReactNode; software?: ReactNode; children?: ReactNode };
 const sizes = Array.from({ length: FONT_SIZE_RANGE.max - FONT_SIZE_RANGE.min + 1 }, (_, i) => FONT_SIZE_RANGE.min + i);
 
 /** Editor preferences. Every change applies at once and is saved on this device. */
-export function SettingsPanel({ preferences, error, onChange, data, children }: Props) {
+export function SettingsPanel({ preferences, error, onChange, data, software, children }: Props) {
   const id = useId();
   const mac = isMacPlatform();
   const isDefault = (Object.keys(DEFAULT_PREFERENCES) as (keyof Preferences)[]).every(k => preferences[k] === DEFAULT_PREFERENCES[k]);
@@ -32,6 +32,7 @@ export function SettingsPanel({ preferences, error, onChange, data, children }: 
     </div>
     <p className={error ? 'settings-status settings-error' : 'settings-status'} role={error ? 'alert' : 'status'}>{error ?? 'Changes apply immediately and are saved on this device.'}</p>
     <MotionSetting name={`${id}-motion`} />
+    {software}
     <div data-sound="text-edit">{data}</div>
     <section className="settings-keys" aria-labelledby={`${id}-keys`}>
       <p id={`${id}-keys`} className="settings-section">KEYBOARD</p>

@@ -21,7 +21,10 @@ import { FormattingToolbar } from './FormattingToolbar';
 import { ariaShortcut, isMacPlatform, shortcutLabel } from '../domain/shortcuts';
 import { sounds } from '../audio/sounds';
 import { useTypingSounds } from '../audio/useTypingSounds';
-import { describeOutcome, type UpdateOutcome } from '../domain/update-install';
+import { finishComposition } from '../domain/update-install';
+import { UpdateController } from '../domain/software-update';
+import { updateNative } from '../persistence/updates';
+import { SoftwareSection } from '../ui/SoftwareSection';
 
 const mac=isMacPlatform();
 const entryDate=(ms:number)=>new Date(ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}).toUpperCase();
@@ -34,6 +37,8 @@ import type { Readiness } from '../domain/startup';
 
 export function WritingWorkspace({onReadiness}:{onReadiness?:(readiness:Readiness)=>void}={}) {
   const [controller] = useState(()=>new JournalController(repository));
+  // Kept here, above the keyed editor sessions and the Settings popover, so an update survives both.
+  const [updates] = useState(()=>new UpdateController(updateNative));
   const state=useSyncExternalStore(controller.subscribe,controller.snapshot);
   const [lifecycleError,setLifecycleError]=useState<string|null>(null);
   const [closeBlocked,setCloseBlocked]=useState(false);
@@ -49,8 +54,8 @@ export function WritingWorkspace({onReadiness}:{onReadiness?:(readiness:Readines
   useEffect(()=>{
     if(!state.ready||outcomeChecked.current||!isTauri())return;
     outcomeChecked.current=true;
-    void invoke<UpdateOutcome>('update_outcome').then(outcome=>{const text=describeOutcome(outcome);if(text)setNotice(text);},()=>{});
-  },[state.ready]);
+    void updates.reportOutcome().then(text=>{if(text)setNotice(text);});
+  },[state.ready,updates]);
   async function exportBackup(){
     setBackup({kind:'working',message:'Saving pending writing…'});
     try {
@@ -98,6 +103,7 @@ export function WritingWorkspace({onReadiness}:{onReadiness?:(readiness:Readines
   },[controller]);
   return <EditorSession key={state.draft.id} controller={controller} lifecycleError={lifecycleError} closeBlocked={closeBlocked} clearLifecycleError={()=>{setLifecycleError(null);setCloseBlocked(false);}}
     settings={<SettingsPanel preferences={prefs.preferences} error={prefs.error} onChange={prefs.update}
+      software={isTauri()?<SoftwareSection updates={updates} onInstall={()=>void updates.install({controller,finishComposition,drainPreferences:prefs.drain})} />:undefined}
       data={<BackupSection status={backup} disabled={!state.ready||state.busy} onExport={()=>void exportBackup()} onRestore={()=>void chooseRestore()} />} />}
     notice={notice} dismissNotice={()=>setNotice(null)}
     restoreDialog={<RestoreDialog preview={preview} onCancel={cancelRestore} onConfirm={()=>void confirmRestore()} />} />;
