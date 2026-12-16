@@ -44,7 +44,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Arlecchino",
-    "copyright": "© 2026 Arlecchino",
+    "copyright": "© 2026 Candid Wonder Development Labs",
     "category": "Productivity",
     "shortDescription": "A minimal, offline journal",
     "longDescription": "Terminal is a minimal, offline-first desktop journal. Entries are stored only on this device; there are no accounts, cloud sync or tracking.",
@@ -59,6 +59,12 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgyQkZDRjgwNURBMDU5QTgKUldTb1dhQmRnTSsvZ3BRV2N1Uk9ZbmhZUFRIZ2FoRmtYSVdGc1FyYkluL1VVRnNqWW1CM2tFSFYK",
+      "requireSignedVersion": true
     }
   }
 }
