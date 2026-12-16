@@ -1,15 +1,22 @@
 name: Release builds
 
-# Builds macOS (universal) and Windows installers after the full CI suite passes.
+# Builds Windows installers (and, only when the owner asks, macOS) after the full CI suite passes.
 #  - Pushing a tag vX.Y.Z attaches the installers to a DRAFT GitHub release for
 #    that tag. Nothing is published: the owner reviews and publishes it by hand.
 #  - Running it manually only uploads the installers as workflow artifacts.
+#  - GitHub-hosted macOS runners never start on their own (AGENTS.md). The universal macOS
+#    app is built on a local Mac (docs/RELEASE.md), or here in a manual run with "macos" ticked.
 # Signing is used only when the repository secrets exist (docs/RELEASE.md);
 # otherwise macOS builds are ad-hoc signed and Windows builds are unsigned.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build the universal macOS app on a GitHub-hosted macOS runner (owner approval for this run)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,6 +28,8 @@ concurrency:
 jobs:
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      macos: ${{ inputs.macos == true }}
 
   build:
     name: Build (${{ matrix.name }})
@@ -30,15 +39,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS universal
-            os: macos-15
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin
-          - name: Windows x64
-            os: windows-2025
-            rust-targets: x86_64-pc-windows-msvc
-            args: ''
+        # The macOS entry is included only in a manual run with "macos" ticked; tag pushes build Windows only.
+        include: ${{ fromJSON(inputs.macos && '[{"name":"macOS universal","os":"macos-15","rust-targets":"aarch64-apple-darwin,x86_64-apple-darwin","args":"--target universal-apple-darwin"},{"name":"Windows x64","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":""}]' || '[{"name":"Windows x64","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":""}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

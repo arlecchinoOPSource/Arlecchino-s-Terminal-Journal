@@ -6,8 +6,18 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) from a ta
 
 | Platform | Runner | Artifacts |
 | --- | --- | --- |
-| macOS 11+ (Apple Silicon and Intel, universal) | `macos-15` | `Terminal.app` (zipped as `.app.tar.gz`) and a `.dmg` |
+| macOS 11+ (Apple Silicon and Intel, universal) | A local Mac (default), or `macos-15` only in a manual run with **macos** ticked | `Terminal.app` (zipped as `.app.tar.gz`) and a `.dmg` |
 | Windows 10/11 x64 | `windows-2025` | NSIS installer (`-setup.exe`, per-user, no admin) and an `.msi` |
+
+**GitHub-hosted macOS runners never start on their own** (AGENTS.md, "Local testing and GitHub Actions"). Pushes, pull requests and tags run CI and builds on Linux and Windows only. To include macOS in one run, the owner starts **CI** or **Release builds** by hand (Actions → Run workflow) and ticks **macos**; that tick is the approval for that run. Otherwise build and test macOS on a local Mac:
+
+```sh
+npm run check
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npx tauri build --target universal-apple-darwin
+```
+
+The DMG and `.app` appear under `src-tauri/target/universal-apple-darwin/release/bundle/`. Attach them to the draft release by hand, and record the Mac model, macOS version and command results in the release's validation notes.
 
 The Windows installers include the WebView2 bootstrapper. On the rare machine without WebView2 (preinstalled on Windows 11 and current Windows 10), installing it needs a one-time download. Terminal's own code never uses the network.
 
@@ -23,7 +33,7 @@ The Windows installers include the WebView2 bootstrapper. On the rare machine wi
    git tag v0.2.0
    git push origin v0.2.0
    ```
-5. The workflow runs the full check suite, verifies that the tag matches the version, builds both platforms and attaches the installers to a draft pre-release named after the tag.
+5. The workflow runs the check suite (without hosted macOS), verifies that the tag matches the version, builds Windows and attaches the installers to a draft pre-release named after the tag. Build the macOS app on a local Mac and attach it (see above).
 6. Download each installer and run the [clean-machine checklist](#clean-machine-checklist) on real macOS and Windows machines.
 7. Paste the changelog section into the draft, untick "pre-release" if appropriate, and publish.
 
