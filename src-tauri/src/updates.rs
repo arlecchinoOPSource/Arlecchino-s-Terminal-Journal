@@ -1,17 +1,22 @@
 //! On-demand software updates (UPD-03, #73), adapted from Unhollowed 2. Nothing here runs at startup,
 //! on a timer or in the background: the person checks, then separately downloads. The download is
 //! verified against the embedded key and signed version before it is kept, in memory only.
-//! Installation and its coordination with autosave belong to UPD-05. See docs/ARCHITECTURE.md ADR-004
+//! Installation (UPD-05) holds the journal still, re-verifies the package and hands it to the platform
+//! installer only after the webview has saved everything. See docs/ARCHITECTURE.md ADR-004
 //! and docs/PRIVACY.md. Requests carry no journal data; nothing here logs.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use rusqlite::Connection;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
+
+use crate::commands::Database;
+use crate::standalone::ExitAllowed;
 
 /// Platforms with published packages: the universal macOS app serves both Mac architectures,
 /// and Windows x64 has its NSIS and MSI families. Anything else gets manual guidance.
@@ -270,6 +275,130 @@ fn download_failure(error: &Error) -> DownloadFailure {
         }
         _ => DownloadFailure::Download,
     }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum InstallResult {
+    /// The new version is in place and Terminal is restarting (macOS). On Windows the installer takes
+    /// over and the process exits inside the handoff, so the webview never receives an answer.
+    Restarting { version: String },
+    /// Another update operation is running; this request did nothing.
+    Busy,
+    /// No verified package for the update the last check found.
+    NothingToInstall,
+    /// Nothing was installed. The journal stays open and writing can resume.
+    Failed {
+        reason: InstallFailure,
+        detail: String,
+    },
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallFailure {
+    /// The journal is not open, a write is unfinished, or another program holds it.
+    Journal,
+    /// Verification failed again, the installer was refused, or the app could not be replaced.
+    Install,
+}
+
+/// The webview calls this only after it has saved the draft and preferences and suspended editing.
+#[tauri::command]
+pub async fn install_update<R: Runtime>(
+    app: AppHandle<R>,
+    lock: State<'_, UpdateLock>,
+    pending: State<'_, PendingUpdate>,
+    verified: State<'_, VerifiedPackage>,
+    database: State<'_, Database>,
+    exit: State<'_, ExitAllowed>,
+) -> Result<InstallResult, ()> {
+    let result = install(
+        &lock,
+        &pending,
+        &verified,
+        &database.0,
+        &exit.0,
+        |update, bytes| update.install(bytes),
+    );
+    if matches!(result, InstallResult::Restarting { .. }) {
+        app.request_restart();
+    }
+    Ok(result)
+}
+
+/// `handoff` is `Update::install`, which verifies the bytes again before installing. Tests pass a stand-in,
+/// so a test never replaces its own executable.
+fn install<F>(
+    lock: &UpdateLock,
+    pending: &PendingUpdate,
+    verified: &VerifiedPackage,
+    database: &Mutex<Result<Connection, String>>,
+    exit: &AtomicBool,
+    handoff: F,
+) -> InstallResult
+where
+    F: FnOnce(&Update, &[u8]) -> Result<(), Error>,
+{
+    let Some(_held) = lock.try_hold() else {
+        return InstallResult::Busy;
+    };
+    let update = pending.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Kept until handoff succeeds, so a failed attempt can be retried without downloading again.
+    let package = verified.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(update), Some((version, bytes))) = (update, package.as_ref()) else {
+        return InstallResult::NothingToInstall;
+    };
+    if update.version != *version {
+        return InstallResult::NothingToInstall;
+    }
+    // Journal commands wait on this lock until the handoff ends, so nothing writes while the app is
+    // replaced. The handoff never takes another lock, so the wait cannot deadlock.
+    let mut journal = database.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(detail) = settle(&mut journal) {
+        return InstallResult::Failed {
+            reason: InstallFailure::Journal,
+            detail,
+        };
+    }
+    match handoff(&update, bytes) {
+        Ok(()) => {
+            // The journal is saved, so the restart may pass the close guard.
+            exit.store(true, Ordering::SeqCst);
+            InstallResult::Restarting {
+                version: version.clone(),
+            }
+        }
+        Err(error) => InstallResult::Failed {
+            reason: InstallFailure::Install,
+            detail: error.to_string(),
+        },
+    }
+}
+
+/// Commits are already durable (WAL, synchronous FULL). Refuse while a transaction is open, then move
+/// everything into the main file so the journal does not depend on its WAL across the replacement.
+/// The connection stays open: on failure the same connection carries on.
+fn settle(journal: &mut Result<Connection, String>) -> Result<(), String> {
+    let db = journal
+        .as_mut()
+        .map_err(|error| format!("The journal is not open ({error}). Nothing was installed."))?;
+    if !db.is_autocommit() {
+        return Err("A journal write has not finished. Nothing was installed.".into());
+    }
+    let busy: i64 = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(|error| {
+            format!("The journal could not be prepared ({error}). Nothing was installed.")
+        })?;
+    if busy != 0 {
+        return Err("Another program is using the journal. Close it, then try again. Nothing was installed.".into());
+    }
+    Ok(())
 }
 
 fn classify(result: Result<Option<Update>, Error>, current: String, target: String) -> UpdateCheck {
@@ -652,5 +781,258 @@ mod tests {
         assert!(seen.is_empty());
         assert_eq!(kept, None);
         assert_eq!(fetch(None).0, DownloadResult::NothingToDownload);
+    }
+
+    /// A synthetic journal in its own folder, opened the way the app opens it.
+    fn journal(label: &str) -> (std::path::PathBuf, Mutex<Result<Connection, String>>) {
+        let dir = std::env::temp_dir().join(format!(
+            "terminal-install-{label}-synthetic-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::storage::open(&dir.join("journal.sqlite3")).unwrap();
+        db.execute(
+            "INSERT INTO settings VALUES ('synthetic', '\"before\"')",
+            [],
+        )
+        .unwrap();
+        (dir, Mutex::new(Ok(db)))
+    }
+
+    fn ready() -> (PendingUpdate, VerifiedPackage) {
+        (
+            PendingUpdate(Mutex::new(Some(update(
+                GOOD,
+                Some(PACKAGE),
+                TEST_KEY.trim(),
+            )))),
+            VerifiedPackage(Mutex::new(Some(("2.1.0".into(), PACKAGE.to_vec())))),
+        )
+    }
+
+    fn failure(result: &InstallResult) -> Option<&InstallFailure> {
+        match result {
+            InstallResult::Failed { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn install_settles_the_journal_before_handoff_then_allows_the_restart() {
+        let (dir, database) = journal("settle");
+        let (pending, verified) = ready();
+        let exit = AtomicBool::new(false);
+        let wal = dir.join("journal.sqlite3-wal");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+        let result = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            |update, bytes| {
+                // At handoff the main file holds every commit and the WAL is empty.
+                assert_eq!(update.version, "2.1.0");
+                assert_eq!(bytes, PACKAGE);
+                assert_eq!(std::fs::metadata(&wal).unwrap().len(), 0);
+                let copy = Connection::open(dir.join("journal.sqlite3")).unwrap();
+                let value: String = copy
+                    .query_row(
+                        "SELECT value FROM settings WHERE key = 'synthetic'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(value, "\"before\"");
+                Ok(())
+            },
+        );
+        assert_eq!(
+            result,
+            InstallResult::Restarting {
+                version: "2.1.0".into()
+            }
+        );
+        assert!(exit.load(Ordering::SeqCst));
+        drop(database);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_handoff_keeps_the_same_journal_open_and_the_package_for_retry() {
+        let (dir, database) = journal("handoff-fails");
+        let (pending, verified) = ready();
+        let exit = AtomicBool::new(false);
+        let lock = UpdateLock::default();
+        let result = install(&lock, &pending, &verified, &database, &exit, |_, _| {
+            Err(Error::Io(std::io::Error::other(
+                "synthetic installer refusal",
+            )))
+        });
+        assert_eq!(failure(&result), Some(&InstallFailure::Install));
+        assert!(!exit.load(Ordering::SeqCst));
+        assert!(verified.0.lock().unwrap().is_some());
+        assert!(lock.try_hold().is_some());
+        // Writing carries on through the same connection.
+        let guard = database.lock().unwrap();
+        let db = guard.as_ref().unwrap();
+        db.execute(
+            "UPDATE settings SET value = '\"after\"' WHERE key = 'synthetic'",
+            [],
+        )
+        .unwrap();
+        drop(guard);
+        drop(database);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_installer_rechecks_the_signature_so_changed_bytes_never_install() {
+        let (dir, database) = journal("reverify");
+        let (pending, _) = ready();
+        let changed = VerifiedPackage(Mutex::new(Some(("2.1.0".into(), b"changed".to_vec()))));
+        let exit = AtomicBool::new(false);
+        // The real handoff: verification fails before anything is extracted or replaced.
+        let result = install(
+            &UpdateLock::default(),
+            &pending,
+            &changed,
+            &database,
+            &exit,
+            |update, bytes| update.install(bytes),
+        );
+        assert_eq!(failure(&result), Some(&InstallFailure::Install));
+        assert!(!exit.load(Ordering::SeqCst));
+        drop(database);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unfinished_write_or_another_reader_blocks_handoff() {
+        let (dir, database) = journal("contention");
+        let (pending, verified) = ready();
+        let exit = AtomicBool::new(false);
+        let never = |_: &Update, _: &[u8]| -> Result<(), Error> {
+            panic!("handed off while the journal was busy")
+        };
+
+        database
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .execute_batch("BEGIN")
+            .unwrap();
+        let open = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            never,
+        );
+        assert_eq!(failure(&open), Some(&InstallFailure::Journal));
+        database
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .execute_batch("COMMIT")
+            .unwrap();
+
+        // Another program reading an older snapshot keeps the WAL from being emptied.
+        database
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .busy_timeout(Duration::from_millis(50))
+            .unwrap();
+        let reader = Connection::open(dir.join("journal.sqlite3")).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM settings;")
+            .unwrap();
+        database
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .execute(
+                "UPDATE settings SET value = '\"newer\"' WHERE key = 'synthetic'",
+                [],
+            )
+            .unwrap();
+        let busy = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            never,
+        );
+        assert_eq!(failure(&busy), Some(&InstallFailure::Journal));
+        reader.execute_batch("COMMIT").unwrap();
+        drop(reader);
+        assert!(!exit.load(Ordering::SeqCst));
+
+        // Once the cause is gone, retry succeeds.
+        let retried = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            |_, _| Ok(()),
+        );
+        assert!(matches!(retried, InstallResult::Restarting { .. }));
+        drop(database);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn install_needs_an_open_journal_a_free_lock_and_the_package_the_check_found() {
+        let never = |_: &Update, _: &[u8]| -> Result<(), Error> {
+            panic!("handed off without its preconditions")
+        };
+        let exit = AtomicBool::new(false);
+        let (pending, verified) = ready();
+        let closed = Mutex::new(Err("synthetic open failure".to_string()));
+        let result = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &closed,
+            &exit,
+            never,
+        );
+        assert_eq!(failure(&result), Some(&InstallFailure::Journal));
+
+        let lock = UpdateLock::default();
+        let held = lock.try_hold().unwrap();
+        assert_eq!(
+            install(&lock, &pending, &verified, &closed, &exit, never),
+            InstallResult::Busy
+        );
+        drop(held);
+
+        let other = VerifiedPackage(Mutex::new(Some(("2.0.9".into(), PACKAGE.to_vec()))));
+        assert_eq!(
+            install(&lock, &pending, &other, &closed, &exit, never),
+            InstallResult::NothingToInstall
+        );
+        let empty = VerifiedPackage::default();
+        assert_eq!(
+            install(&lock, &pending, &empty, &closed, &exit, never),
+            InstallResult::NothingToInstall
+        );
+        assert_eq!(
+            serde_json::to_value(InstallResult::Failed {
+                reason: InstallFailure::Journal,
+                detail: "x".into()
+            })
+            .unwrap(),
+            json!({ "status": "failed", "reason": "journal", "detail": "x" })
+        );
     }
 }

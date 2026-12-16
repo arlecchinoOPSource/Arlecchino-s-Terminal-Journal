@@ -13,6 +13,7 @@ export function usePreferences(repo: PreferencesRepository) {
   const [error, setError] = useState<string | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const changed = useRef(false);
+  const failed = useRef(false);
   const latest = useRef(preferences);
   latest.current = preferences;
   const [generation, setGeneration] = useState(0);
@@ -32,7 +33,15 @@ export function usePreferences(repo: PreferencesRepository) {
     const next = { ...latest.current, ...patch };
     latest.current = next;
     setPreferences(next);
-    queue.current = queue.current.then(() => repo.save(next)).then(() => setError(null), (e: unknown) => setError(message(e)));
+    queue.current = queue.current.then(() => repo.save(next)).then(() => { failed.current = false; setError(null); }, (e: unknown) => { failed.current = true; setError(message(e)); });
   }, [repo]);
-  return { preferences, error, update, reload };
+  /** Waits for queued saves. If the last one failed, saves the latest preferences again and throws if that fails. */
+  const drain = useCallback(async () => {
+    await queue.current;
+    if (!failed.current) return;
+    await repo.save(latest.current);
+    failed.current = false;
+    setError(null);
+  }, [repo]);
+  return { preferences, error, update, reload, drain };
 }

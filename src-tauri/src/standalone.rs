@@ -4,7 +4,8 @@ use crate::metrics;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
-struct ExitAllowed(AtomicBool);
+/// Set once the journal is saved, so the close guard lets the app exit (closing, or restarting after an update).
+pub(crate) struct ExitAllowed(pub(crate) AtomicBool);
 
 #[tauri::command]
 fn journal_finish_exit(app: tauri::AppHandle, linger_ms: Option<u64>) {
@@ -105,7 +106,8 @@ pub fn run() {
             commands::entry_export,
             crate::updates::app_version,
             crate::updates::check_for_update,
-            crate::updates::download_update
+            crate::updates::download_update,
+            crate::updates::install_update
         ])
         .setup(|app| {
             let directory = app

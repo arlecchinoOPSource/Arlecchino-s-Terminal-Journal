@@ -32,6 +32,7 @@ fn main() {
             "app_version",
             "check_for_update",
             "download_update",
+            "install_update",
         ])),
     )
     .expect("could not build application permissions");
