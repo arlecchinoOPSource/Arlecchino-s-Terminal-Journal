@@ -6,7 +6,7 @@ Run everything before considering a change complete:
 npm run check
 ```
 
-`check` stops at the first failure. A change with a failing check is not complete (see CONTRIBUTING.md). The same suite runs in GitHub Actions on every push to `main` and every pull request (`.github/workflows/ci.yml`): one job for lint, types, unit and UI tests, and native tests on Linux, macOS and Windows.
+`check` stops at the first failure. A change with a failing check is not complete (see CONTRIBUTING.md). The same suite runs in GitHub Actions on every push to `main` and every pull request (`.github/workflows/ci.yml`): one job for lint, types, unit and UI tests, and native tests on Linux and Windows. Hosted macOS runners never start on their own: run `npm run check` on a local Mac and record the result in the pull request. The owner can add hosted macOS to one run by starting CI by hand with **macos** ticked.
 
 | Command | What it runs | Proves |
 | --- | --- | --- |

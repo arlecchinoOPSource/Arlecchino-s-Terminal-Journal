@@ -50,3 +50,15 @@ test('installation identity, origin and installer scope stay compatible with exi
   const keys = [...read('src/persistence/localSettings.ts').matchAll(/Setting\('(terminal\.\w+)'/g)].map(m => m[1]).sort();
   assert.deepEqual(keys, ['terminal.motion', 'terminal.sound', 'terminal.startup', 'terminal.theme']);
 });
+
+test('GitHub-hosted macOS runners start only in a manual run with macos ticked', () => {
+  // AGENTS.md, "Local testing and GitHub Actions": macOS is tested and built on a local Mac.
+  for (const name of ['ci.yml', 'release.yml']) {
+    const workflow = read(`.github/workflows/${name}`);
+    const lines = workflow.split('\n').filter(line => line.includes('macos-15'));
+    assert.ok(lines.length > 0, name);
+    for (const line of lines) assert.match(line, /fromJSON\(inputs\.macos && /, `${name}: ${line.trim()}`);
+    assert.match(workflow, /macos:\n\s+description: [^\n]+\n\s+type: boolean\n\s+default: false/);
+  }
+  assert.match(read('.github/workflows/release.yml'), /macos: \$\{\{ inputs\.macos == true \}\}/);
+});

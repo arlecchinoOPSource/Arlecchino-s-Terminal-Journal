@@ -8,6 +8,12 @@ Implementation of T-03 through T-05 was authorized on November 3, 2026. Work on 
 
 Current target: Terminal 2.1.0 — Integrated Software Updates. Read `docs/BACKLOG-v2.1.md` (UPD-01–UPD-10, BEN-01), the updater ADR in `docs/ARCHITECTURE.md`, `docs/PRIVACY.md` and `docs/RELEASE.md`, and the [2.1 addendum](#agentsmd--terminal-21-addendum) below. Terminal 2.0.x (The Sensory Update; `docs/TERMINAL_V2_SPEC.md`, `docs/BACKLOG-v2.0.md`, `docs/DEVELOPMENT-v2.0.md`) is the shipped baseline that 2.1.0 must preserve.
 
+## Local testing and GitHub Actions
+
+- Run the relevant checks and builds locally. Run native macOS tests on a local Mac. Record commands, platform, results and any unverified coverage.
+- Skip GitHub-hosted macOS runners. Do not dispatch, retry or trigger them through pushes, pull requests, merges or release jobs without explicit owner approval for that run.
+- Check workflow triggers before GitHub writes. If a required check would launch a macOS runner, report the blocker. Never mark skipped checks as passed or bypass branch protection.
+
 ## Mandatory boundaries
 
 - Use Tauri 2 + React + TypeScript + Vite + Tiptap + local SQLite. Explain and document any proposed architecture change before adopting it.
