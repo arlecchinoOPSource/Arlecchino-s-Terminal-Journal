@@ -22,6 +22,8 @@ export interface MockState {
   writes: number;
   failSaves: number;
   exported: { suggestedName: string; html: string; text: string } | null;
+  /** Synthetic updater behaviour: no network is involved. */
+  update: { check: 'available' | 'current' | 'offline'; download: 'verified' | 'verification'; install: 'restarting' | 'install'; holdDownload: boolean };
 }
 
 /**
@@ -41,7 +43,7 @@ export async function installNativeMock(page: Page, options: MockOptions = {}) {
         entries[id] = { id, entry_number: i + 1, title: e.title, content: e.content ?? doc(e.body ?? `Synthetic body ${i + 1}`), created_at: base, updated_at: e.updated_at ?? base + i * 60_000, revision: 1, schema_version: 1 };
       });
       const open = opts.openEntry ? Object.values(entries)[opts.openEntry - 1]?.id ?? null : null;
-      return { entries, next: (opts.entries?.length ?? 0) + 1, last: open, preferences: opts.preferences ?? { font: 'plex-sans', font_size: 17, writing_width: 720, line_spacing: 165 }, calls: [], writes: 0, failSaves: 0, exported: null };
+      return { entries, next: (opts.entries?.length ?? 0) + 1, last: open, preferences: opts.preferences ?? { font: 'plex-sans', font_size: 17, writing_width: 720, line_spacing: 165 }, calls: [], writes: 0, failSaves: 0, exported: null, update: { check: 'available', download: 'verified', install: 'restarting', holdDownload: false } };
     })();
     const persist = () => sessionStorage.setItem(KEY, JSON.stringify(state));
     const hasText = (v: unknown): boolean => typeof v === 'object' && v !== null && ((typeof (v as { text?: unknown }).text === 'string' && (v as { text: string }).text.trim() !== '') || ((v as { content?: unknown[] }).content ?? []).some(hasText));
@@ -83,16 +85,33 @@ export async function installNativeMock(page: Page, options: MockOptions = {}) {
         state.next = 12; state.last = null;
         return '/synthetic/app-data/backups/before-restore-1.json';
       },
+      app_version: () => '2.0.1',
+      update_outcome: () => ({ status: 'none' }),
+      check_for_update: () => state.update.check === 'available'
+        ? { status: 'available', currentVersion: '2.0.1', version: '2.1.0', date: null, notes: 'Synthetic release notes.\n<b>Shown as text.</b>' }
+        : state.update.check === 'current' ? { status: 'current', currentVersion: '2.0.1' }
+        : { status: 'failed', reason: 'offline', detail: 'synthetic' },
+      download_update: async ({ onEvent }) => {
+        let index = 0;
+        const send = (message: unknown) => callbacks.get((onEvent as { id: number }).id)?.({ index: index++, message });
+        send({ event: 'progress', downloaded: 524_288, total: 1_048_576 });
+        while (state.update.holdDownload) await new Promise(resolve => setTimeout(resolve, 50));
+        send({ event: 'progress', downloaded: 1_048_576, total: 1_048_576 });
+        send({ event: 'finished' });
+        return state.update.download === 'verified' ? { status: 'verified', version: '2.1.0' } : { status: 'failed', reason: 'verification', detail: 'synthetic' };
+      },
+      install_update: () => state.update.install === 'restarting' ? { status: 'restarting', version: '2.1.0' } : { status: 'failed', reason: 'install', detail: 'synthetic refusal' },
       entry_export: ({ suggestedName, html, text }) => { state.exported = { suggestedName: suggestedName as string, html: html as string, text: text as string }; return `${suggestedName}.html`; },
     };
     let callback = 0;
+    const callbacks = new Map<number, (message: unknown) => void>();
     Object.assign(globalThis, { isTauri: true });
     Object.assign(window, {
       // Used by @tauri-apps/api when an event listener is removed.
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __mock: new Proxy({}, { get: (_t, key) => state[key as keyof MockState], set: (_t, key, value) => { (state as unknown as Record<string, unknown>)[key as string] = value; persist(); return true; } }),
       __TAURI_INTERNALS__: {
-        transformCallback: () => ++callback,
+        transformCallback: (fn?: (message: unknown) => void) => { ++callback; if (fn) callbacks.set(callback, fn); return callback; },
         unregisterCallback: () => {},
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           if (cmd.startsWith('plugin:event|')) return callback;
