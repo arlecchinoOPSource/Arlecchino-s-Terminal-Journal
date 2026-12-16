@@ -6,9 +6,21 @@ on:
   push:
     branches: [main, development/v2.0.0]
   pull_request:
+  # GitHub-hosted macOS runners never start on their own (AGENTS.md, "Local testing and GitHub
+  # Actions"). macOS native tests run on a local Mac; the owner can include the hosted macOS job
+  # in one run only by starting it by hand with "macos" ticked.
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run native tests on a GitHub-hosted macOS runner (owner approval for this run)
+        type: boolean
+        default: false
   # Reused by the release workflow so a release is only built from a passing commit.
   workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,7 +61,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        # inputs.macos is false for pushes and pull requests.
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-24.04","macos-15","windows-2025"]' || '["ubuntu-24.04","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
