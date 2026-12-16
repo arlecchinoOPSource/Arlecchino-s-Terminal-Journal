@@ -15,13 +15,33 @@ pub struct PendingRestore(Mutex<Option<(u64, backup::Backup)>>);
 /// and the pre-restore copy land beside the journal that is being protected.
 pub struct DataDir(pub Result<std::path::PathBuf, String>);
 
-/// Creates the journal folder if needed and opens the database inside it.
+/// Creates the journal folder if needed and opens the database inside it. Errors say what to do next;
+/// none of them changes or replaces an existing journal.
 pub fn open_in(directory: &std::path::Path) -> Result<rusqlite::Connection, String> {
     std::fs::create_dir_all(directory)
         .and_then(|_| storage::restrict_to_owner(directory))
-        .map_err(|_| "Could not create journal folder".to_string())?;
-    storage::open(&directory.join("journal.sqlite3"))
-        .map_err(|_| "Could not open journal database".to_string())
+        .map_err(|_| "Terminal could not create its journal folder. Check that your user folder can be written to, then choose Retry.".to_string())?;
+    let path = directory.join("journal.sqlite3");
+    if storage::missing_with_leftovers(&path) {
+        return Err("Your journal file, journal.sqlite3, is missing, but its folder still holds journal data. Terminal has not created a new journal. Put the file back, or move the whole folder elsewhere to start a new journal, then choose Retry.".into());
+    }
+    storage::open(&path).map_err(|_| {
+        "Terminal could not open your journal. Nothing was changed or replaced. Check that the journal folder is readable and that no other copy of Terminal is using it, then choose Retry. If it still fails, restore a backup into a new journal.".to_string()
+    })
+}
+
+/// The open connection. After a failed start it tries to open the journal again, so Retry can
+/// recover once the cause is fixed without restarting Terminal.
+fn connection<'a>(
+    database: &'a mut Result<rusqlite::Connection, String>,
+    data_dir: &DataDir,
+) -> Result<&'a mut rusqlite::Connection, String> {
+    if database.is_err()
+        && let Ok(directory) = &data_dir.0
+    {
+        *database = open_in(directory);
+    }
+    database.as_mut().map_err(|e| e.clone())
 }
 
 pub fn now_ms() -> i64 {
@@ -72,18 +92,22 @@ pub fn display_name(path: &std::path::Path) -> String {
 }
 
 #[tauri::command]
-pub async fn journal_list(db: tauri::State<'_, Database>) -> Result<Vec<journal::Summary>, String> {
+pub async fn journal_list(
+    db: tauri::State<'_, Database>,
+    data_dir: tauri::State<'_, DataDir>,
+) -> Result<Vec<journal::Summary>, String> {
     #[cfg(feature = "startup-metrics")]
     crate::metrics::journal_ready();
     let mut guard = db.0.lock().map_err(|_| "Storage is unavailable")?;
-    journal::list(guard.as_mut().map_err(|e| e.clone())?)
+    journal::list(connection(&mut guard, &data_dir)?)
 }
 #[tauri::command]
 pub async fn journal_last(
     db: tauri::State<'_, Database>,
+    data_dir: tauri::State<'_, DataDir>,
 ) -> Result<Option<journal::Entry>, String> {
     let mut guard = db.0.lock().map_err(|_| "Storage is unavailable")?;
-    journal::last(guard.as_mut().map_err(|e| e.clone())?)
+    journal::last(connection(&mut guard, &data_dir)?)
 }
 #[tauri::command]
 pub async fn journal_select(
@@ -287,7 +311,26 @@ pub fn backup_cancel(pending: tauri::State<'_, PendingRestore>) {
 
 #[cfg(test)]
 mod tests {
-    use super::safe_file_name;
+    use super::{DataDir, connection, open_in, safe_file_name};
+    #[test]
+    fn retry_reopens_the_journal_once_the_cause_is_fixed() {
+        let dir =
+            std::env::temp_dir().join(format!("terminal-retry-synthetic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("journal.sqlite3-wal"), b"synthetic").unwrap();
+        let data_dir = DataDir(Ok(dir.clone()));
+        let mut database = open_in(&dir);
+        assert!(
+            connection(&mut database, &data_dir)
+                .unwrap_err()
+                .contains("has not created a new journal")
+        );
+        assert!(!dir.join("journal.sqlite3").exists());
+        std::fs::remove_file(dir.join("journal.sqlite3-wal")).unwrap();
+        assert!(connection(&mut database, &data_dir).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn suggested_file_names_stay_plain() {
         assert_eq!(

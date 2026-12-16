@@ -15,7 +15,25 @@ pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// True when the journal file is missing but its folder still holds traces of an existing journal:
+/// SQLite's WAL or shared-memory file, or pre-restore copies. Creating a fresh database there would
+/// hide the real journal (and SQLite could replay a stray WAL into it), so this is a recovery condition.
+pub fn missing_with_leftovers(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let sibling = |suffix: &str| path.with_file_name(format!("{name}{suffix}")).exists();
+    !path.exists()
+        && (sibling("-wal")
+            || sibling("-shm")
+            || path.parent().is_some_and(|d| d.join("backups").exists()))
+}
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    if missing_with_leftovers(path) {
+        return Err(rusqlite::Error::InvalidPath(path.to_path_buf()));
+    }
     // Create the file owner-only before SQLite opens it; SQLite gives its WAL and
     // shared-memory files the same permissions as the database.
     if !path.exists() {
@@ -87,6 +105,79 @@ mod tests {
         std::fs::write(&path, &garbage).unwrap();
         assert!(open(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), garbage);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    fn synthetic_dir(label: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("terminal-{label}-synthetic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    #[test]
+    fn a_missing_journal_with_leftovers_is_not_replaced_by_an_empty_one() {
+        for leftover in ["journal.sqlite3-wal", "journal.sqlite3-shm", "backups"] {
+            let dir = synthetic_dir("leftover");
+            let path = dir.join("journal.sqlite3");
+            if leftover == "backups" {
+                std::fs::create_dir(dir.join(leftover)).unwrap();
+            } else {
+                std::fs::write(dir.join(leftover), b"synthetic").unwrap();
+            }
+            assert!(open(&path).is_err(), "{leftover}");
+            assert!(!path.exists(), "{leftover}: an empty journal was created");
+            if leftover != "backups" {
+                assert_eq!(std::fs::read(dir.join(leftover)).unwrap(), b"synthetic");
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+        // A genuinely first launch still creates the journal.
+        let dir = synthetic_dir("first-launch");
+        drop(open(&dir.join("journal.sqlite3")).unwrap());
+        assert!(dir.join("journal.sqlite3").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// Every row of a 2.0.1-shaped journal, in a stable order, as text.
+    fn dump(db: &Connection) -> Vec<String> {
+        let mut rows = Vec::new();
+        for sql in [
+            "SELECT id||'|'||entry_number||'|'||title||'|'||revision||'|'||content||'|'||schema_version||'|'||created_at||'|'||updated_at FROM entries ORDER BY id",
+            "SELECT 'next|'||next_number FROM entry_sequence",
+            "SELECT key||'|'||value FROM settings ORDER BY key",
+            "SELECT 'user_version|'||user_version FROM pragma_user_version",
+        ] {
+            let mut statement = db.prepare(sql).unwrap();
+            rows.extend(
+                statement
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .unwrap()
+                    .map(Result::unwrap),
+            );
+        }
+        rows
+    }
+    #[test]
+    fn reopening_a_2_0_1_journal_changes_nothing() {
+        let dir = synthetic_dir("upgrade");
+        let path = dir.join("journal.sqlite3");
+        let db = open(&path).unwrap();
+        // Synthetic 2.0.1 data: Unicode, formatting and title attributes, a deleted-number gap,
+        // a later next number, a selection and writing preferences.
+        db.execute_batch(r#"
+            INSERT INTO entries VALUES ('00000000-0000-4000-8000-000000000001', 1, 'Première — 日記 ✎', 3,
+              '{"type":"doc","attrs":{"titleBold":true,"titleAlign":"center"},"content":[{"type":"heading","attrs":{"level":2},"content":[{"type":"text","marks":[{"type":"bold"}],"text":"Synthetic"}]}]}',
+              1, 1700000000000, 1700000500000);
+            INSERT INTO entries VALUES ('00000000-0000-4000-8000-000000000003', 3, 'Third', 1,
+              '{"type":"doc","content":[{"type":"paragraph"}]}', 1, 1700000600000, 1700000600000);
+            UPDATE entry_sequence SET next_number = 5;
+            INSERT INTO settings VALUES ('last_entry', '"00000000-0000-4000-8000-000000000003"');
+            INSERT INTO settings VALUES ('preferences', '{"font":"literata","font_size":18,"writing_width":720,"line_spacing":160}');
+        "#).unwrap();
+        let before = dump(&db);
+        drop(db);
+        let after = dump(&open(&path).unwrap());
+        assert_eq!(before, after);
+        assert!(after.contains(&"next|5".to_string()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]

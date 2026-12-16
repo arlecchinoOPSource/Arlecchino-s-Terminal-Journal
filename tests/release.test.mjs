@@ -36,3 +36,17 @@ test('installers are configured for macOS and Windows with an ad-hoc fallback si
   assert.equal(bundle.windows.nsis.installMode, 'currentUser');
   for (const field of ['publisher', 'copyright', 'shortDescription']) assert.ok(bundle[field], field);
 });
+
+test('installation identity, origin and installer scope stay compatible with existing journals', () => {
+  // A change to any of these moves the data folder, the webview origin (and so local appearance
+  // settings), or makes a new MSI install beside the old one. See docs/COMPATIBILITY-2.1.md.
+  const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
+  assert.equal(conf.identifier, 'com.arlecchino.terminal');
+  // The MSI upgrade code 5ed25aee-a0ba-5349-98ee-308f73b795ad is derived from this name.
+  assert.equal(conf.productName, 'Terminal');
+  assert.equal(conf.bundle.windows.wix?.upgradeCode, undefined);
+  assert.equal(conf.bundle.windows.nsis.installMode, 'currentUser');
+  for (const window of conf.app.windows) assert.equal(window.useHttpsScheme, undefined, 'changes the Windows webview origin');
+  const keys = [...read('src/persistence/localSettings.ts').matchAll(/Setting\('(terminal\.\w+)'/g)].map(m => m[1]).sort();
+  assert.deepEqual(keys, ['terminal.motion', 'terminal.sound', 'terminal.startup', 'terminal.theme']);
+});
