@@ -1,0 +1,2 @@
+# Signed fixtures: exact bytes on every OS (no CRLF conversion), or signatures stop verifying.
+src-tauri/fixtures/updater/** -text
