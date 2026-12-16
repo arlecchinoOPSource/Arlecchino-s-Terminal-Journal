@@ -9,11 +9,16 @@ test('package, Tauri and Cargo versions agree', () => {
   assert.equal(new Set(Object.values(versions())).size, 1, JSON.stringify(versions()));
 });
 
-test('release workflow builds macOS and Windows only after CI, into a draft release', () => {
+test('release workflow builds signed packages only after CI, behind owner approval, into a draft release', () => {
   const workflow = read('.github/workflows/release.yml');
   assert.match(workflow, /uses: \.\/\.github\/workflows\/ci\.yml/);
   assert.match(workflow, /needs: checks/);
-  assert.match(workflow, /releaseDraft: true/);
+  assert.match(workflow, /gh release create "\$TAG" [^\n]*--draft --latest=false/);
+  assert.match(workflow, /environment: updater-signing/);
+  assert.match(workflow, /TAURI_SIGNING_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY \}\}/);
+  assert.match(workflow, /createUpdaterArtifacts":true/);
+  assert.match(workflow, /stage-release\.mjs/);
+  assert.ok(!/--clobber/.test(workflow.replace(/#.*$/gm, '')), 'release assets are never replaced');
   assert.match(workflow, /universal-apple-darwin/);
   assert.match(workflow, /windows-/);
   assert.match(workflow, /check_version\.mjs/);
@@ -61,4 +66,27 @@ test('GitHub-hosted macOS runners start only in a manual run with macos ticked',
     assert.match(workflow, /macos:\n\s+description: [^\n]+\n\s+type: boolean\n\s+default: false/);
   }
   assert.match(read('.github/workflows/release.yml'), /macos: \$\{\{ inputs\.macos == true \}\}/);
+});
+
+test('publishing and the stable feed move only by hand, behind approval, assets before the feed', () => {
+  const publish = read('.github/workflows/release-publish.yml');
+  const withdraw = read('.github/workflows/updater-feed-withdraw.yml');
+  for (const workflow of [publish, withdraw]) {
+    assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+    assert.ok(!/^\s+(push|pull_request|schedule|release):/m.test(workflow));
+    assert.match(workflow, /default: true\n/, 'dry run is the default');
+  }
+  const job = name => { const rest = publish.slice(publish.indexOf(`\n  ${name}:\n`) + 1); const next = rest.slice(1).search(/\n  \w+:\n/); return next < 0 ? rest : rest.slice(0, next + 1); };
+  assert.ok(!/environment:/.test(job('verify')), 'verify needs no approval and changes nothing');
+  assert.match(job('publish'), /environment: updater-signing/);
+  assert.match(job('promote'), /environment: updater-signing/);
+  assert.match(job('promote'), /needs: \[verify, publish\]/);
+  assert.match(publish, /'updater-stable'/);
+  assert.match(publish, /--latest=false/);
+  assert.match(publish, /latest-\$\(node -p/, 'the previous manifest is kept');
+  assert.match(withdraw, /environment: updater-signing/);
+  assert.match(withdraw, /--allow-older/);
+  // Nothing deletes a release or an installer.
+  for (const workflow of [publish, withdraw, read('.github/workflows/release.yml')])
+    assert.ok(!/gh release delete(?!-asset "\$FEED_TAG" latest\.json)/.test(workflow));
 });

@@ -1,0 +1,178 @@
+name: Release publish
+
+# Publishes a reviewed, signed release, and only then moves the stable updater feed (UPD-08, docs/RELEASE.md).
+# Manual only. It never builds: it uses the assets staged on the tag's draft release by "Release builds"
+# (Windows) and by the owner's local Mac build (macOS).
+#
+#   verify  (read-only)                    tag, commit, versions, locks, packages, signatures, manifest
+#   publish (updater-signing approval)     publish the release with SHA256SUMS and latest.json, check public URLs
+#   promote (updater-signing approval)     re-check everything, keep the old manifest, update the feed last
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Reviewed stable release tag, for example v2.1.0
+        required: true
+      dry_run:
+        description: Publish to an isolated dry-run release and feed (updater-dry-run) instead
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  RELEASE_TAG: ${{ inputs.dry_run && format('dry-run-{0}', inputs.tag) || inputs.tag }}
+  FEED_TAG: ${{ inputs.dry_run && 'updater-dry-run' || 'updater-stable' }}
+
+jobs:
+  verify:
+    name: Verify the candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # reading a draft release needs write access; this job changes nothing
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      version: ${{ steps.commit.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.2
+      - name: Tag, versions and locks agree, and the commit is on main
+        id: commit
+        run: |
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          bash scripts/verify-release-tag.sh "$TAG"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Collect the staged assets from the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ] || fail "$TAG must be a draft release staged by Release builds."
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D release
+          for platform in windows macos; do
+            [ -f "release/BUILD-INFO-$platform.txt" ] || fail "No $platform build is staged on $TAG."
+            grep -qx "commit: $SHA" "release/BUILD-INFO-$platform.txt" || fail "The $platform build names another commit than $SHA."
+          done
+      - name: Verify signatures and write the manifest
+        env:
+          VERSION: ${{ steps.commit.outputs.version }}
+        run: |
+          notes="docs/release-notes/$TAG.md"
+          [ -f "$notes" ] || notes=""
+          UPDATER_RELEASE_TAG="$RELEASE_TAG" node scripts/updater-manifest.mjs release "$VERSION" $notes > latest.json
+          (cd release && sha256sum -- * > SHA256SUMS)
+          node scripts/updater-feed.mjs latest.json --release-tag "$RELEASE_TAG" --assets release
+          cp latest.json release/
+          { echo '```'; cat release/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release assets
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Approval here publishes the release; it does not move the feed.
+    environment: updater-signing
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.verify.outputs.sha }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.2
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-candidate
+          path: release
+      - name: Publish the release
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$SHA" --prerelease --latest=false \
+                --title "Dry run: Terminal $VERSION" --notes "Isolated updater test assets. Install only on disposable test machines (docs/RELEASE.md)."
+            fi
+            # No --clobber: an asset that already exists is never replaced.
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release/*
+          else
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release/SHA256SUMS release/latest.json
+            notes="docs/release-notes/$TAG.md"
+            [ -f "$notes" ] || notes=CHANGELOG.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "Terminal $VERSION" --notes-file "$notes"
+          fi
+      - name: The public assets are the verified ones, without an account
+        run: node scripts/updater-feed.mjs release/latest.json --release-tag "$RELEASE_TAG"
+
+  promote:
+    name: Promote to the stable updater feed
+    needs: [verify, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # A separate approval: distribution to installed apps happens only here, last.
+    environment: updater-signing
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.2
+      - name: Re-check the published candidate against the live feed
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p latest.json -D candidate
+          current=()
+          if gh release download "$FEED_TAG" --repo "$GITHUB_REPOSITORY" -p latest.json -D live 2>/dev/null; then
+            current=(--current live/latest.json)
+            echo "Live feed before: $(node -p "require('./live/latest.json').version")" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          node scripts/updater-feed.mjs candidate/latest.json --release-tag "$RELEASE_TAG" "${current[@]}"
+      - name: Keep the previous manifest, then update the feed
+        run: |
+          if ! gh release view "$FEED_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            prerelease=""
+            [ "$DRY_RUN" = true ] && prerelease=--prerelease
+            gh release create "$FEED_TAG" --repo "$GITHUB_REPOSITORY" --target main $prerelease --latest=false \
+              --title "Updater feed ($FEED_TAG)" \
+              --notes "Installed copies of Terminal read latest.json from this release when someone checks for updates. Change it only with the Release publish or Updater feed withdraw workflows (docs/RELEASE.md)."
+          fi
+          if [ -f live/latest.json ]; then
+            previous="latest-$(node -p "require('./live/latest.json').version").json"
+            cp live/latest.json "live/$previous"
+            gh release upload "$FEED_TAG" --repo "$GITHUB_REPOSITORY" "live/$previous" 2>/dev/null || echo "$previous is already kept."
+          fi
+          gh release upload "$FEED_TAG" --repo "$GITHUB_REPOSITORY" candidate/latest.json --clobber
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$FEED_TAG/latest.json" -o served.json
+          cmp served.json candidate/latest.json
+          echo "Feed $FEED_TAG now offers $(node -p "require('./served.json').version")." >> "$GITHUB_STEP_SUMMARY"

@@ -39,18 +39,56 @@ The Windows installers include the WebView2 bootstrapper. On the rare machine wi
 
 Running the workflow manually (Actions → Release builds → Run workflow) builds the same installers as downloadable workflow artifacts without creating a release, which is useful for testing.
 
-## Updater releases (from 2.1.0, planned)
+## Updater releases (from 2.1.0)
 
-UPD-08 (#78) automates this sequence. Until it lands, these are the rules the workflow must follow. The design is in [ARCHITECTURE.md ADR-004](ARCHITECTURE.md#adr-004-integrated-software-updates-210-planned); the network policy is in [PRIVACY.md](PRIVACY.md).
+UPD-08 (#78) automates this. The design is in [ARCHITECTURE.md ADR-004](ARCHITECTURE.md#adr-004-integrated-software-updates-210-planned), keys and custody are in [UPDATER_SIGNING.md](UPDATER_SIGNING.md), and the network policy is in [PRIVACY.md](PRIVACY.md). Every step that publishes waits for the owner's approval in the `updater-signing` environment. **Nothing in this section is run without separate owner authorization for that release (#80).**
 
-1. Build from an approved commit and tag. Check that the tag, `package.json`, `tauri.conf.json`, `Cargo.toml`, both lockfiles, the binary and the signed version all agree.
-2. Produce the universal `.dmg` and signed `.app.tar.gz`, the signed x64 NSIS installer and MSI, their `.sig` files and `SHA256SUMS`.
-3. Publish the installers first, then confirm that they download anonymously over HTTPS.
-4. Only then, after the owner approves, upload the new `latest.json` to the non-latest `updater-stable` release. Keep the previous manifest and installers.
-5. Reject prereleases, the wrong repository, missing targets and a version that is not higher than the one already promoted.
-6. To withdraw an offer, restore the previous `latest.json`. This stops new installs but cannot undo installs that already happened, so fix problems with a newer version.
+| Release asset | Feed keys |
+| --- | --- |
+| `Terminal_<v>_universal.app.tar.gz` + `.sig` | `darwin-aarch64-app`, `darwin-x86_64-app` |
+| `Terminal_<v>_x64-setup.exe` + `.sig` (NSIS) | `windows-x86_64-nsis` |
+| `Terminal_<v>_x64_en-US.msi` + `.sig` | `windows-x86_64-msi` |
+| `Terminal_<v>_universal.dmg` | none (manual installs) |
+| `SHA256SUMS`, `latest.json`, `BUILD-INFO-windows.txt`, `BUILD-INFO-macos.txt` | none |
 
-2.1.0 itself is installed by hand over 2.0.1. Its feed offers 2.1.0, so an installed 2.1.0 reports that it is current.
+There is no bare `windows-x86_64` key, so an MSI install never receives the NSIS setup.
+
+1. **Tag** an approved commit on `main` as `vX.Y.Z`. Use stable versions only: the stable feed rejects prereleases.
+2. **Windows.** Pushing the tag runs **Release builds**. After CI passes and the owner approves, it builds with the updater key (`createUpdaterArtifacts`). `scripts/stage-release.mjs` then checks every signature against the embedded key and version and renames the files. They go onto a **draft** release for the tag.
+3. **macOS, on a local Mac.** Hosted macOS runners do not start on their own. On a clean checkout of the tag, with the owner's key file:
+
+   ```sh
+   export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/terminal-updater.key)"
+   read -rs TAURI_SIGNING_PRIVATE_KEY_PASSWORD && export TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # typed, never echoed or saved
+   npx tauri build --target universal-apple-darwin --config '{"bundle":{"createUpdaterArtifacts":true}}'
+   node scripts/stage-release.mjs macos src-tauri/target/universal-apple-darwin/release/bundle staged-macos
+   gh release upload vX.Y.Z staged-macos/*
+   ```
+
+   `stage-release.mjs` refuses uncommitted changes to tracked files and records the commit in `BUILD-INFO-macos.txt`.
+4. **Release publish**, run by hand with `dry_run` on first.
+   - **verify** checks four things: the tag names the commit on `main`; `package.json`, `tauri.conf.json`, `Cargo.toml`, `package-lock.json` and `Cargo.lock` agree with it (`scripts/verify-release-tag.sh`); both `BUILD-INFO` files name that commit; and every package is signed by the embedded key for this version. It then writes `latest.json` (`scripts/updater-manifest.mjs`) and `SHA256SUMS`, and validates the result (`scripts/updater-feed.mjs`).
+   - **publish** (approval) publishes the release, or a separate `dry-run-vX.Y.Z` prerelease in a dry run. It then downloads every package without an account, over HTTPS, following redirects only to GitHub hosts. It checks each against `SHA256SUMS` and its signature.
+   - **promote** (second approval) checks again, and requires the version to be strictly newer than the live feed. It keeps the old manifest as `latest-<old version>.json` and only then replaces `latest.json` on the non-latest `updater-stable` release, or `updater-dry-run` in a dry run. Earlier releases and installers are never deleted.
+5. Run the clean-machine checks (UPD-09, #79) against the dry-run feed before a real promotion.
+
+The validator rejects these:
+- prereleases;
+- another repository or a non-HTTPS URL;
+- a missing, extra or crossed target;
+- a signature from another key or for another version;
+- bytes that do not match `SHA256SUMS`;
+- a version that is not higher than the one already promoted.
+
+2.1.0 itself is installed by hand over 2.0.1. Its feed offers 2.1.0, and an installed 2.1.0 offers only strictly newer stable versions, so it reports that it is current.
+
+### Withdrawing an offer and fixing forward
+
+**Updater feed withdraw** is run by hand and needs approval.
+- **With `restore_tag`:** the feed offers that earlier release again. That release must still verify in full; only its version may be older.
+- **Empty:** it removes `latest.json`, so checks report a server error and nothing is offered.
+
+Either way, new installs stop, but updates that are already installed are not reversed. Copies already on the newer version are not downgraded, because the app only offers newer versions. To fix a bad release, publish a higher version with the fix and promote it the normal way.
 
 ## Signing and notarization
 
