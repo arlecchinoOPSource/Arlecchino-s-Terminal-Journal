@@ -21,10 +21,12 @@ Downloads are under **Assets** on the release page. The source archives are for 
 
 Terminal stores entries in a local SQLite database. There are no accounts, analytics, ads, or cloud sync. On Windows, Terminal's interface runs in Microsoft Edge WebView2, a system component. WebView2 can make its own connections to Microsoft, which Terminal doesn't control ([details](docs/RELEASE.md#what-gets-built)). The journal relies on your operating system’s account permissions and disk encryption. Exported backups contain readable writing. Keep them somewhere you control. Uninstalling Terminal leaves your journal on the device. [Storage locations and uninstall details](docs/RELEASE.md#clean-machine-checklist)
 
+Terminal 2.0.1 never connects to the internet. Terminal 2.1.0, in development, adds **Check for updates** in Settings. Terminal contacts GitHub only when you choose to check or download, and never sends your writing. See the [privacy and network policy](docs/PRIVACY.md).
+
 ## Development
 
-**Latest release: Terminal 2.0.1** (bug fixes). See the [changelog](CHANGELOG.md) for what changed and the [publication record](docs/PUBLICATION-2.0.1.md) for the verified installers. The 2.0 specification, [ordered backlog](docs/BACKLOG-v2.0.md), and [development guide](docs/DEVELOPMENT-v2.0.md) describe the 2.0 release; Word/DOCX support is deferred to 3.0.
+**Latest release: Terminal 2.0.1** (bug fixes). See the [changelog](CHANGELOG.md) for what changed and the [publication record](docs/PUBLICATION-2.0.1.md) for the verified installers. The 2.0 specification, [ordered backlog](docs/BACKLOG-v2.0.md), and [development guide](docs/DEVELOPMENT-v2.0.md) describe the 2.0 release; Word/DOCX support is deferred to 3.0. Next: Terminal 2.1.0 — Integrated Software Updates ([plan](docs/BACKLOG-v2.1.md)), a one-time manual install after which updates can be installed from Settings.
 
 Install the [development prerequisites](docs/DEVELOPMENT.md), run `npm ci`, then `npm run dev` to open the desktop app. Run `npm run check` for the regression suite. Use synthetic entries for testing and bug reports.
 
-[Architecture](docs/ARCHITECTURE.md) · [Design system](docs/UI-DESIGN-SYSTEM-v0.3.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Design system](docs/UI-DESIGN-SYSTEM-v0.3.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

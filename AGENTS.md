@@ -6,7 +6,7 @@ Terminal by Arlecchino is a minimal, offline-first journal for macOS and Windows
 
 Implementation of T-03 through T-05 was authorized on November 3, 2026. Work on one authorized issue at a time; do not silently implement adjacent issues. Later backlog tasks still require authorization.
 
-Current target: Terminal 2.0.0 — The Sensory Update. Read `docs/TERMINAL_V2_SPEC.md`, `docs/BACKLOG-v2.0.md`, and `docs/DEVELOPMENT-v2.0.md` for this release. The November 4 setup request authorizes T-21 documentation, branch, baseline verification, and GitHub tracking. T-22–T-34 are planned work, not authorization to implement every feature or publish a release.
+Current target: Terminal 2.1.0 — Integrated Software Updates. Read `docs/BACKLOG-v2.1.md` (UPD-01–UPD-10, BEN-01), the updater ADR in `docs/ARCHITECTURE.md`, `docs/PRIVACY.md` and `docs/RELEASE.md`, and the [2.1 addendum](#agentsmd--terminal-21-addendum) below. Terminal 2.0.x (The Sensory Update; `docs/TERMINAL_V2_SPEC.md`, `docs/BACKLOG-v2.0.md`, `docs/DEVELOPMENT-v2.0.md`) is the shipped baseline that 2.1.0 must preserve.
 
 ## Mandatory boundaries
 
@@ -16,7 +16,7 @@ Current target: Terminal 2.0.0 — The Sensory Update. Read `docs/TERMINAL_V2_SP
 - Visual changes beyond v0.3 require an explicit request from the product owner and an updated design document.
 - The accepted 2.0 specification explicitly extends v0.3 with four themes, optional audio, retro motion, and startup (implemented last). Preserve the existing v1.0.0 Mint appearance and layout; see `docs/UI-DESIGN-SYSTEM-v2.0.md`. This release plan does not authorize unrelated visual redesigns.
 - No accounts, servers, cloud sync, telemetry, ads, third-party AI processing, streaks, reminders, or unrelated productivity features.
-- No network dependency at app runtime. Bundle approved fonts/assets locally. Development dependency downloads do not justify runtime network features.
+- No network dependency at app runtime. Bundle approved fonts/assets locally. Development dependency downloads do not justify runtime network features. The one exception, from 2.1.0, is the user-initiated native update check and approved download described in `docs/PRIVACY.md`; startup and writing must keep working offline.
 - Never read, upload, log, or commit real journal content, credentials, signing keys, or backups. Use synthetic fixtures.
 - Keep dependencies minimal; justify additions, verify licenses, use official documentation, and commit resolved lockfiles. Do not introduce paid Tiptap services or hosted editor features.
 
@@ -126,3 +126,37 @@ Preserve all existing Terminal 1.0 functionality unless a task explicitly requir
 ## Definition of Done for v2
 
 The assigned issue's acceptance criteria and the existing contribution definition of done must pass. Run `npm run check`, review manually, document actual platform coverage and performance evidence, and preserve v1 entries, backups, and settings. An effect is not complete while required audio is missing or its redistribution license is unverified. T-21 setup does not complete any sensory feature. Release publication requires a separate explicit instruction and satisfied release gates.
+
+# AGENTS.md — Terminal 2.1 Addendum
+
+## Current development target
+
+Terminal 2.1.0 — Integrated Software Updates. The plan, issue order and dependencies are in `docs/BACKLOG-v2.1.md`. Each issue still needs its own implementation authorization; planning does not authorize credentials, feed changes or publication.
+
+## Release sequence
+
+1. 2.1.0 is a **manual bootstrap**: 2.0.1 has no updater, so every existing user installs 2.1.0 from the release page once, over the top of 2.0.1.
+2. 2.1.0 ships the updater and a stable feed that offers 2.1.0 to itself (so it reports "current").
+3. 2.2.0 is the first in-app upgrade and is the benchmark (BEN-01, #81): 100% of expected records, formatting, settings and backups retained, with no manual reinstall on verified paths.
+4. Prereleases are verified only on an isolated beta feed and key. The stable feed never offers a prerelease.
+5. Release assets are published before the feed's `latest.json`. Promotion and publication need the owner's explicit approval each time.
+
+## Permanent data retention standard
+
+This standard applies to every release from 2.1.0 on. Confirmed data loss or corruption blocks release. The full text is in `docs/BACKLOG-v2.1.md#permanent-data-preservation-standard`; in short:
+
+- Defer installation whenever persistence is uncertain. Complete pending writes (including the 400 ms autosave debounce) before handing off to an installer. On failure, release locks, keep the draft visible and editable, and allow retry.
+- Keep `com.arlecchino.terminal`, the product name `Terminal`, the webview origin, the app-data path and each installer's scope. A rename changes the data folder or the MSI upgrade code; plan a migration first.
+- Preserve entry IDs, numbers and gaps, content, formatting, revisions, timestamps, selection, preferences, local appearance settings, backups and exports.
+- Treat a missing or unreadable database as a recovery condition. Never silently create an empty journal in its place, copy live SQLite files one by one, auto-restore a backup or force a downgrade.
+- No schema change in 2.1.0. A future migration needs a transaction, a recovery plan and synthetic upgrade evidence.
+- Verify with disposable synthetic profiles only. After restart, confirm the installed version and database readiness, then save an entry offline.
+
+## Updater rules
+
+- Network access lives only in native Rust commands (Tauri 2 updater plugin, no JavaScript updater package). The frontend CSP keeps `connect-src` local and the frontend privacy test stays.
+- Contact the network only when the user asks: a manual check, then a separately confirmed download, then a separately confirmed install and restart. No polling, launch-time checks, background services, accounts, telemetry, device IDs or journal data in requests.
+- Accept only HTTPS from the configured GitHub origin. Reject prereleases, malformed manifests, wrong origins, downgrades, and packages whose signature or version does not verify. Allow one operation at a time.
+- Route each install to its own family: universal macOS app, Windows x64 NSIS, or Windows x64 MSI. MSI must never fall through to NSIS. Ambiguous or managed installs get manual download guidance.
+- Embed only the updater public key. The private key and its password live in owner-controlled secrets for trusted signing jobs only. Never print, log or commit them. Updater signatures are not Developer ID, notarization or Authenticode.
+- Unhollowed 2's updater is the reference pattern. Reuse its design and scripts, not its keys, secrets or feed.

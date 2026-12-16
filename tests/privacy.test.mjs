@@ -61,3 +61,10 @@ test('runtime dependencies are exactly the reviewed set', () => {
   assert.deepEqual(deps.sort(), ['rusqlite', 'serde', 'serde_json', 'tauri', 'tauri-plugin-dialog']);
   assert.ok(!/features\s*=\s*\[[^\]]*"(devtools|http|updater)/.test(cargo), 'tauri network or devtools features enabled');
 });
+
+test('the interface content security policy cannot reach a remote host', () => {
+  // The 2.1.0 updater runs natively (docs/PRIVACY.md); the webview stays local-only.
+  const { csp } = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8')).app.security;
+  const connect = csp.split(';').map(d => d.trim()).find(d => d.startsWith('connect-src'));
+  assert.equal(connect, "connect-src 'self' ipc: http://ipc.localhost");
+});
