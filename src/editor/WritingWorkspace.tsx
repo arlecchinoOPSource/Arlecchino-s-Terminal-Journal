@@ -75,7 +75,8 @@ export function WritingWorkspace({onReadiness}:{onReadiness?:(readiness:Readines
       try {
         if(isTauri()) {
           unlisten=await listen('journal-close-requested',()=>{
-            if(closing)return;closing=true;
+            // An update install in progress owns shutdown; a close request then is dropped.
+            if(closing||controller.installing)return;closing=true;
             // Saved first; the close sound then finishes with the window hidden (lingerMs, capped natively).
             void controller.prepareClose().then(async()=>{const lingerMs=await sounds.playClose();await invoke('journal_finish_exit',{lingerMs});}).catch(()=>{setCloseBlocked(true);setLifecycleError('Close cancelled: save failed. Your writing is still here. Retry saving before closing.');}).finally(()=>{closing=false;});
           });

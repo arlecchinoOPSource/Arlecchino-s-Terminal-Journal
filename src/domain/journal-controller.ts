@@ -61,6 +61,19 @@ export class JournalController {
     this.publish({busy:true});
     try {await this.flush();} catch(error) {this.publish({busy:false});throw error;}
   }
+  /** True from prepareInstall until resume: edits, navigation, restore, export and closing wait. */
+  installing=false;
+  /**
+   * Suspends editing and saves every pending edit, including one still inside the debounce, before an update
+   * is handed to the installer. On failure editing resumes and the draft stays as it is.
+   */
+  async prepareInstall() {
+    if(this.installing||this.state.busy||!this.state.ready) throw new Error('Wait for the current save to finish, then try again.');
+    this.installing=true;
+    try {await this.prepareClose();} catch(error) {this.installing=false;throw error;}
+  }
+  /** Ends an install attempt that did not hand off: the same draft becomes editable again. */
+  resume() {this.installing=false;this.publish({busy:false});}
   /**
    * Saves pending edits, runs an action that replaces stored entries (restore),
    * then reloads. If saving or the action fails, the current journal stays open.
