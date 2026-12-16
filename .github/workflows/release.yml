@@ -1,13 +1,14 @@
 name: Release builds
 
-# Builds Windows installers (and, only when the owner asks, macOS) after the full CI suite passes.
-#  - Pushing a tag vX.Y.Z attaches the installers to a DRAFT GitHub release for
-#    that tag. Nothing is published: the owner reviews and publishes it by hand.
-#  - Running it manually only uploads the installers as workflow artifacts.
-#  - GitHub-hosted macOS runners never start on their own (AGENTS.md). The universal macOS
-#    app is built on a local Mac (docs/RELEASE.md), or here in a manual run with "macos" ticked.
-# Signing is used only when the repository secrets exist (docs/RELEASE.md);
-# otherwise macOS builds are ad-hoc signed and Windows builds are unsigned.
+# Builds signed installers and updater packages for a release tag after the full CI suite passes (UPD-08).
+#  - Pushing a tag vX.Y.Z builds Windows x64 (NSIS and MSI, each with an updater signature) and stages them,
+#    renamed for release, on a DRAFT release for that tag. Nothing is published and the feed is untouched:
+#    "Release publish" does that later, behind its own approvals (docs/RELEASE.md).
+#  - Signing uses the updater-signing environment, so the owner approves each build.
+#  - GitHub-hosted macOS runners never start on their own (AGENTS.md). The universal macOS app is built and
+#    staged on a local Mac (docs/RELEASE.md), or here in a manual run with "macos" ticked.
+# Code signing (Apple, Authenticode) is used only when its secrets exist; otherwise macOS is ad-hoc signed and
+# Windows unsigned. The updater signature is always required.
 on:
   push:
     tags: ['v*']
@@ -34,17 +35,21 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     needs: checks
+    # Holds the updater signing key; the owner approves each run.
+    environment: updater-signing
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
         # The macOS entry is included only in a manual run with "macos" ticked; tag pushes build Windows only.
-        include: ${{ fromJSON(inputs.macos && '[{"name":"macOS universal","os":"macos-15","rust-targets":"aarch64-apple-darwin,x86_64-apple-darwin","args":"--target universal-apple-darwin"},{"name":"Windows x64","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":""}]' || '[{"name":"Windows x64","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":""}]') }}
+        include: ${{ fromJSON(inputs.macos && '[{"name":"macOS universal","platform":"macos","os":"macos-15","rust-targets":"aarch64-apple-darwin,x86_64-apple-darwin","args":"--target universal-apple-darwin","bundle":"src-tauri/target/universal-apple-darwin/release/bundle"},{"name":"Windows x64","platform":"windows","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":"","bundle":"src-tauri/target/release/bundle"}]' || '[{"name":"Windows x64","platform":"windows","os":"windows-2025","rust-targets":"x86_64-pc-windows-msvc","args":"","bundle":"src-tauri/target/release/bundle"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2
@@ -78,14 +83,31 @@ jobs:
           else
             echo "::notice::No Apple signing secrets: building an ad-hoc signed app (not notarized)."
           fi
-      - uses: tauri-apps/tauri-action@v1
+      - name: Build with updater signatures
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      - name: Stage release assets
+        shell: bash
+        run: node scripts/stage-release.mjs ${{ matrix.platform }} ${{ matrix.bundle }} staged
+      - uses: actions/upload-artifact@v7
         with:
-          args: ${{ matrix.args }}
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: Terminal ${{ github.ref_name }}
-          releaseBody: See CHANGELOG.md for what changed. Installers are attached below; check the signing notes in docs/RELEASE.md before publishing.
-          releaseDraft: true
-          prerelease: true
-          uploadWorkflowArtifacts: true
+          name: terminal-${{ matrix.platform }}
+          path: staged/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach to the draft release for the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false \
+              --title "Terminal $TAG" --notes "Draft. Published only by the Release publish workflow (docs/RELEASE.md)."
+          fi
+          # No --clobber: an asset that already exists is never replaced.
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" staged/*
