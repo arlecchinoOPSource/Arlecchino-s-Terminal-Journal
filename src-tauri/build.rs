@@ -14,6 +14,9 @@ fn main() {
             "backup_restore",
             "backup_cancel",
             "entry_export",
+            "app_version",
+            "check_for_update",
+            "download_update",
         ]),
     ))
     .expect("could not build application permissions");

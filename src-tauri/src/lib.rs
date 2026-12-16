@@ -11,4 +11,6 @@ pub mod storage;
 #[cfg(feature = "standalone")]
 mod standalone;
 #[cfg(feature = "standalone")]
+mod updates;
+#[cfg(feature = "standalone")]
 pub use standalone::run;

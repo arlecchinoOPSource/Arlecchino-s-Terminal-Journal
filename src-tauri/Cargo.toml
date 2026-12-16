@@ -21,11 +21,17 @@ rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2.8.3"
+# Standalone app only: a host that embeds the journal ships its own updater.
+tauri-plugin-updater = { version = "2.14.1", optional = true }
+
+[dev-dependencies]
+# The mock runtime for the update check tests. Test builds only.
+tauri = { version = "2.12.5", features = ["test"] }
 
 [features]
 default = ["standalone"]
 # The standalone application. Off for a host that embeds the journal (see src/lib.rs).
-standalone = []
+standalone = ["dep:tauri-plugin-updater"]
 # Measurement build only (docs/PERFORMANCE.md): prints elapsed startup times to stderr.
 # Never enabled in normal or release builds; prints no journal content.
 startup-metrics = []

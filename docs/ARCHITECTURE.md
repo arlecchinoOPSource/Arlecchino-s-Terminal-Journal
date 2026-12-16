@@ -90,6 +90,8 @@ Status: accepted design for UPD-01–UPD-10 (#71–#80). Implementation follows 
 
 **Decision.** Add the official Tauri 2 updater plugin on the Rust side only, behind narrowly scoped commands for the main window (check, download, install). The commands return typed progress and errors. No JavaScript updater package is added, and the webview gets no updater or HTTP permission, so the CSP and `tests/privacy.test.mjs` keep the interface offline. Network policy is in [PRIVACY.md](PRIVACY.md).
 
+**Commands (UPD-03).** `src-tauri/src/updates.rs`, standalone build only: `app_version`, `check_for_update` and `download_update`. They return status-tagged results (`available`, `current`, `manual`, `busy`, `failed`) and stream download progress over a channel. A verified package is kept in memory for installation (UPD-05). Hosts that embed the journal build without the `standalone` feature and do not link the updater.
+
 **Feed.** One stable feed: `latest.json` attached to a dedicated, non-latest GitHub release tagged `updater-stable`, fetched over HTTPS from a fixed URL. The URL carries no device or user data. The client accepts a newer stable semantic version only. It rejects prereleases, malformed manifests, other origins and downgrades, and reports the same version as current. Prereleases are verified on a separate beta feed and key that stable builds never read.
 
 **Routing.** Each installed family updates only from its own package type:

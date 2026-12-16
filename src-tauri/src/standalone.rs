@@ -76,6 +76,11 @@ pub fn run() {
     });
     let app = builder
         .plugin(tauri_plugin_dialog::init())
+        // Updates run from Rust only, when the person asks (ADR-004); the webview gets no updater API.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(crate::updates::UpdateLock::default())
+        .manage(crate::updates::PendingUpdate::default())
+        .manage(crate::updates::VerifiedPackage::default())
         .manage(ExitAllowed(AtomicBool::new(false)))
         .manage(PendingRestore::default())
         .on_window_event(|window, event| {
@@ -97,7 +102,10 @@ pub fn run() {
             commands::backup_choose,
             commands::backup_restore,
             commands::backup_cancel,
-            commands::entry_export
+            commands::entry_export,
+            crate::updates::app_version,
+            crate::updates::check_for_update,
+            crate::updates::download_update
         ])
         .setup(|app| {
             let directory = app
