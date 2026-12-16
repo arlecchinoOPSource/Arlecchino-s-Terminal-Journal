@@ -45,7 +45,7 @@ These boundaries are established by T-03. Feature implementations are added only
 
 ## Quality and release plan
 
-Node's built-in test runner for domain logic, Rust tests for SQLite, migrations, backup and recovery, and Playwright (Chromium and WebKit) for UI behaviour; see [TESTING.md](TESTING.md). Native lifecycle/installation and assistive technology need platform-specific checks; browser tests cannot establish those claims. T-17 introduces the suite; T-19 introduces macOS/Windows release builds. Publish versioned installers through GitHub Releases only after T-20 acceptance. Automatic updates are deferred.
+Node's built-in test runner for domain logic, Rust tests for SQLite, migrations, backup and recovery, and Playwright (Chromium and WebKit) for UI behaviour; see [TESTING.md](TESTING.md). Native lifecycle/installation and assistive technology need platform-specific checks; browser tests cannot establish those claims. T-17 introduces the suite; T-19 introduces macOS/Windows release builds. Publish versioned installers through GitHub Releases only after T-20 acceptance. User-initiated updates arrive in 2.1.0 (ADR-004); automatic background updates remain out of scope.
 
 ## References
 
@@ -83,3 +83,27 @@ The entry title remains plain searchable text. Whole-title presentation is store
 Recover the singleton sound manager on the next interaction from suspended/interrupted audio, closed contexts and transient initialization/decoding failures. Failed buffers are not permanently cached. Playback against stale/non-running contexts is skipped instead of queued; ended cues disconnect their source and per-cue gain. No polling or private-text diagnostics are added. See the documented [Web Audio interrupted state](https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/state).
 
 After successful journal flushing, native fullscreen close first leaves fullscreen so the empty Space does not stay onscreen, waits for the transition, then hides the window and keeps the same capped close-sound tail as a windowed close. Windowed close hides immediately. Failed saves still prevent this exit path. Native device interruption and macOS Space behavior need the manual checks in MANUAL-TEST-62.md.
+
+## ADR-004: Integrated software updates (2.1.0, planned)
+
+Status: accepted design for UPD-01–UPD-10 (#71–#80). Implementation follows the issue order in [BACKLOG-v2.1.md](BACKLOG-v2.1.md). Unhollowed 2's updater is the reference pattern; Terminal uses its own key pair, secrets and feed.
+
+**Decision.** Add the official Tauri 2 updater plugin on the Rust side only, behind narrowly scoped commands for the main window (check, download, install). The commands return typed progress and errors. No JavaScript updater package is added, and the webview gets no updater or HTTP permission, so the CSP and `tests/privacy.test.mjs` keep the interface offline. Network policy is in [PRIVACY.md](PRIVACY.md).
+
+**Feed.** One stable feed: `latest.json` attached to a dedicated, non-latest GitHub release tagged `updater-stable`, fetched over HTTPS from a fixed URL. The URL carries no device or user data. The client accepts a newer stable semantic version only. It rejects prereleases, malformed manifests, other origins and downgrades, and reports the same version as current. Prereleases are verified on a separate beta feed and key that stable builds never read.
+
+**Routing.** Each installed family updates only from its own package type:
+
+| Installed from | Feed platform keys | Package |
+| --- | --- | --- |
+| macOS universal `.dmg` | `darwin-aarch64-app`, `darwin-x86_64-app` | the same universal `.app.tar.gz` and signature |
+| Windows x64 NSIS `-setup.exe` (per-user) | `windows-x86_64-nsis` | NSIS installer and signature |
+| Windows x64 `.msi` | `windows-x86_64-msi` | MSI and signature |
+
+The feed has no bare `windows-x86_64` key, so an MSI install can never fall through to NSIS. If Terminal cannot tell which family is installed, or the install looks managed, it shows manual download guidance instead.
+
+**Verification and handoff.** One operation runs at a time. Downloaded bytes and the signed version are verified against the embedded public key before handoff. Editing stays available during check and download. Install is confirmed separately. Terminal then finishes IME composition, flushes autosave and preferences, finishes database work on the existing rusqlite connection, and only then lets the installer run or the macOS bundle be replaced (UPD-05). If any step fails, the gates are released, the draft stays visible and editable, and retry works. After restart, success is announced once, and only after the actual version and the database are confirmed (UPD-06).
+
+**Identity and data.** Keep identifier `com.arlecchino.terminal`, product name `Terminal` (the MSI upgrade code is derived from it), the webview origin, the app-data path and each installer's scope. No schema change in 2.1.0. A missing or unreadable journal is a recovery condition. It is never replaced, never auto-restored and never downgraded. The permanent retention standard is in [AGENTS.md](../AGENTS.md#permanent-data-retention-standard).
+
+**Consequences.** 2.0.1 has no updater, so 2.1.0 is a one-time manual install for everyone. 2.2.0 is the first in-app upgrade and the benchmark (BEN-01, #81). Updater signatures prove that a package came from this project. They are not Apple Developer ID, notarization or Authenticode, so Gatekeeper and SmartScreen prompts still apply to manual downloads.

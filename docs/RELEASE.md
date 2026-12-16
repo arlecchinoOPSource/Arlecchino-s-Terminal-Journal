@@ -29,6 +29,19 @@ The Windows installers include the WebView2 bootstrapper. On the rare machine wi
 
 Running the workflow manually (Actions → Release builds → Run workflow) builds the same installers as downloadable workflow artifacts without creating a release, which is useful for testing.
 
+## Updater releases (from 2.1.0, planned)
+
+UPD-08 (#78) automates this sequence. Until it lands, these are the rules the workflow must follow. The design is in [ARCHITECTURE.md ADR-004](ARCHITECTURE.md#adr-004-integrated-software-updates-210-planned); the network policy is in [PRIVACY.md](PRIVACY.md).
+
+1. Build from an approved commit and tag. Check that the tag, `package.json`, `tauri.conf.json`, `Cargo.toml`, both lockfiles, the binary and the signed version all agree.
+2. Produce the universal `.dmg` and signed `.app.tar.gz`, the signed x64 NSIS installer and MSI, their `.sig` files and `SHA256SUMS`.
+3. Publish the installers first, then confirm that they download anonymously over HTTPS.
+4. Only then, after the owner approves, upload the new `latest.json` to the non-latest `updater-stable` release. Keep the previous manifest and installers.
+5. Reject prereleases, the wrong repository, missing targets and a version that is not higher than the one already promoted.
+6. To withdraw an offer, restore the previous `latest.json`. This stops new installs but cannot undo installs that already happened, so fix problems with a newer version.
+
+2.1.0 itself is installed by hand over 2.0.1. Its feed offers 2.1.0, so an installed 2.1.0 reports that it is current.
+
 ## Signing and notarization
 
 Without signing secrets the builds still work, with these limits:
