@@ -64,6 +64,9 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgyQkZDRjgwNURBMDU5QTgKUldTb1dhQmRnTSsvZ3BRV2N1Uk9ZbmhZUFRIZ2FoRmtYSVdGc1FyYkluL1VVRnNqWW1CM2tFSFYK",
+      "endpoints": [
+        "https://github.com/arlecchinoOPSource/Arlecchino-s-Terminal-Journal/releases/download/updater-stable/latest.json"
+      ],
       "requireSignedVersion": true
     }
   }

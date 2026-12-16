@@ -31,7 +31,14 @@ A request contains no journal content, entry titles, settings, account, device I
 - the requested URL, which identifies Terminal and, for a download, the version and installer type;
 - TLS handshake details and the HTTP headers that the updater's HTTP client sends, including its User-Agent.
 
-UPD-03 records the exact headers. GitHub's own privacy statement covers what GitHub does with request logs.
+The updater sends exactly these headers (`tauri-plugin-updater` 2.14.1, recorded in UPD-03):
+
+| Request | URL | Headers |
+| --- | --- | --- |
+| Check | The fixed feed address, with no version, platform or device placeholders | `User-Agent: tauri-plugin-updater/2.14.1`, `Accept: application/json` |
+| Download | The package address named in the feed. GitHub redirects it to its own download servers. | `User-Agent: tauri-plugin-updater/2.14.1`, `Accept: application/octet-stream` |
+
+The plugin's HTTP client uses rustls and adds no cookies or credentials. GitHub's own privacy statement covers what GitHub does with request logs.
 
 ### What does not change
 

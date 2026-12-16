@@ -58,7 +58,7 @@ test('runtime dependencies are exactly the reviewed set', () => {
   ]);
   const cargo = readFileSync(join(root, 'src-tauri/Cargo.toml'), 'utf8');
   const deps = cargo.split('[dependencies]')[1].split(/\n\[/)[0].match(/^[a-z][\w-]*(?=\s*=)/gm);
-  assert.deepEqual(deps.sort(), ['rusqlite', 'serde', 'serde_json', 'tauri', 'tauri-plugin-dialog']);
+  assert.deepEqual(deps.sort(), ['rusqlite', 'serde', 'serde_json', 'tauri', 'tauri-plugin-dialog', 'tauri-plugin-updater']);
   assert.ok(!/features\s*=\s*\[[^\]]*"(devtools|http|updater)/.test(cargo), 'tauri network or devtools features enabled');
 });
 
@@ -67,4 +67,15 @@ test('the interface content security policy cannot reach a remote host', () => {
   const { csp } = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8')).app.security;
   const connect = csp.split(';').map(d => d.trim()).find(d => d.startsWith('connect-src'));
   assert.equal(connect, "connect-src 'self' ipc: http://ipc.localhost");
+});
+
+test('the update feed is one fixed HTTPS address that reveals nothing about the device', () => {
+  // The updater fills {{current_version}}, {{target}}, {{arch}} and {{bundle_type}} placeholders; none are used.
+  const { updater } = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8')).plugins;
+  assert.deepEqual(updater.endpoints, ['https://github.com/arlecchinoOPSource/Arlecchino-s-Terminal-Journal/releases/download/updater-stable/latest.json']);
+  // The webview gets no updater plugin API; only the app's own native commands.
+  const capability = JSON.parse(readFileSync(join(root, 'src-tauri/capabilities/default.json'), 'utf8'));
+  assert.ok(!capability.permissions.some(p => p.startsWith('updater:')));
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  assert.ok(!Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some(d => d.includes('plugin-updater')));
 });
