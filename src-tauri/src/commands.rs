@@ -329,6 +329,8 @@ mod tests {
         assert!(!dir.join("journal.sqlite3").exists());
         std::fs::remove_file(dir.join("journal.sqlite3-wal")).unwrap();
         assert!(connection(&mut database, &data_dir).is_ok());
+        // Windows cannot delete a database that is still open.
+        drop(database);
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
