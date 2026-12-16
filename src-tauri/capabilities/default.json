@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main local window: journal operations, editor preferences, backup and entry export through native file dialogs close notification, and the user-initiated update check, download and install (native only). No direct filesystem or dialog access.",
+  "description": "Main local window: journal operations, editor preferences, backup and entry export through native file dialogs close notification, and the user-initiated update check, download, install and its outcome after restart (native only). No direct filesystem or dialog access.",
   "windows": [
     "main"
   ],
@@ -23,6 +23,7 @@
     "allow-check-for-update",
     "allow-download-update",
     "allow-install-update",
+    "allow-update-outcome",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

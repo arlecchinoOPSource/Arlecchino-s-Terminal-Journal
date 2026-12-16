@@ -9,6 +9,7 @@ What Terminal stores, and when it may use the network. This applies to Terminal 
 | Entries, numbering, revisions, writing settings and the last-opened entry | `journal.sqlite3` in the app-data folder: `~/Library/Application Support/com.arlecchino.terminal/` on macOS, `%APPDATA%\com.arlecchino.terminal\` on Windows | No |
 | Interface theme, motion, startup and sound settings | Webview local storage: `terminal.theme`, `terminal.motion`, `terminal.startup`, `terminal.sound` | No |
 | Backups and exported entries | Wherever the person saves them | No |
+| While an update installs: the expected version and the version it replaces, nothing else | `update-pending.json` in the same app-data folder. Removed after the next launch reports the outcome, or at once if the installer fails to start | No |
 
 The operating system's account permissions and disk encryption protect these files. Uninstalling Terminal leaves the journal in place. Terminal writes no log files, and shipped code prints nothing that could contain writing (`tests/privacy.test.mjs`).
 

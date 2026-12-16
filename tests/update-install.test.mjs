@@ -98,3 +98,12 @@ test('navigation, restore and a second install wait while an install is prepared
   release(); await first;
   assert.equal(c.snapshot().busy, false);
 });
+
+test('the post-restart notice says what happened, with next steps, and nothing when there is nothing to say', async () => {
+  const { describeOutcome } = await import('../src/domain/update-install.ts');
+  assert.equal(describeOutcome({ status: 'none' }), null);
+  assert.match(describeOutcome({ status: 'installed', version: '2.1.0' }), /2\.1\.0 is installed/);
+  const failed = describeOutcome({ status: 'notInstalled', version: '2.1.0', currentVersion: '2.0.1' });
+  assert.match(failed, /did not finish/); assert.match(failed, /2\.0\.1 is still installed/);
+  assert.match(failed, /journal and backups are unchanged/); assert.match(failed, /Check for updates again|download 2\.1\.0 by hand/);
+});
