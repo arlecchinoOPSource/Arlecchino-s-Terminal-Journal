@@ -17,6 +17,10 @@ on:
         description: Publish to an isolated dry-run release and feed (updater-dry-run) instead
         type: boolean
         default: true
+      targets:
+        description: Updater targets to offer, comma-separated (only verified paths; the rest stay on manual download)
+        required: true
+        default: darwin-aarch64-app
 
 permissions:
   contents: read
@@ -30,6 +34,7 @@ env:
   DRY_RUN: ${{ inputs.dry_run }}
   RELEASE_TAG: ${{ inputs.dry_run && format('dry-run-{0}', inputs.tag) || inputs.tag }}
   FEED_TAG: ${{ inputs.dry_run && 'updater-dry-run' || 'updater-stable' }}
+  UPDATER_TARGETS: ${{ inputs.targets }}
 
 jobs:
   verify:
@@ -73,17 +78,29 @@ jobs:
         env:
           VERSION: ${{ steps.commit.outputs.version }}
         run: |
-          notes="docs/release-notes/$TAG.md"
-          [ -f "$notes" ] || notes=""
-          UPDATER_RELEASE_TAG="$RELEASE_TAG" node scripts/updater-manifest.mjs release "$VERSION" $notes > latest.json
+          # Notes come from the commit this workflow runs from (main), so they can be written after the tag
+          # without rebuilding the verified packages. A real release must have them.
+          mkdir -p notes
+          if ! git show "$GITHUB_SHA:docs/release-notes/$TAG.md" > notes/release-notes.md 2>/dev/null; then
+            [ "$DRY_RUN" = true ] || { echo "::error::docs/release-notes/$TAG.md is missing on $GITHUB_REF_NAME."; exit 1; }
+            echo "Dry run of $TAG." > notes/release-notes.md
+          fi
+          UPDATER_RELEASE_TAG="$RELEASE_TAG" node scripts/updater-manifest.mjs release "$VERSION" notes/release-notes.md > latest.json
           (cd release && sha256sum -- * > SHA256SUMS)
-          node scripts/updater-feed.mjs latest.json --release-tag "$RELEASE_TAG" --assets release
+          node scripts/updater-feed.mjs latest.json --release-tag "$RELEASE_TAG" --assets release --targets "$UPDATER_TARGETS"
+          echo "Offered targets: $UPDATER_TARGETS" >> "$GITHUB_STEP_SUMMARY"
           cp latest.json release/
           { echo '```'; cat release/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: release-candidate
           path: release/*
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes/release-notes.md
           if-no-files-found: error
           retention-days: 7
 
@@ -112,6 +129,10 @@ jobs:
         with:
           name: release-candidate
           path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
       - name: Publish the release
         run: |
           if [ "$DRY_RUN" = true ]; then
@@ -123,12 +144,10 @@ jobs:
             gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release/*
           else
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release/SHA256SUMS release/latest.json
-            notes="docs/release-notes/$TAG.md"
-            [ -f "$notes" ] || notes=CHANGELOG.md
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "Terminal $VERSION" --notes-file "$notes"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "Terminal $VERSION" --notes-file notes/release-notes.md
           fi
       - name: The public assets are the verified ones, without an account
-        run: node scripts/updater-feed.mjs release/latest.json --release-tag "$RELEASE_TAG"
+        run: node scripts/updater-feed.mjs release/latest.json --release-tag "$RELEASE_TAG" --targets "$UPDATER_TARGETS"
 
   promote:
     name: Promote to the stable updater feed
@@ -157,7 +176,7 @@ jobs:
             current=(--current live/latest.json)
             echo "Live feed before: $(node -p "require('./live/latest.json').version")" >> "$GITHUB_STEP_SUMMARY"
           fi
-          node scripts/updater-feed.mjs candidate/latest.json --release-tag "$RELEASE_TAG" "${current[@]}"
+          node scripts/updater-feed.mjs candidate/latest.json --release-tag "$RELEASE_TAG" --targets "$UPDATER_TARGETS" "${current[@]}"
       - name: Keep the previous manifest, then update the feed
         run: |
           if ! gh release view "$FEED_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

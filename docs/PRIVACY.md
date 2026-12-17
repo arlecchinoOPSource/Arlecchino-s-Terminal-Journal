@@ -1,6 +1,6 @@
 # Privacy and network policy
 
-What Terminal stores, and when it may use the network. This applies to Terminal 2.0.x and to the 2.1.0 update work (UPD-01, #71). Claims about 2.1.0 describe the approved design. They are verified in UPD-03 and UPD-09 before release. Evidence for the 1.0 claims is in [VALIDATION-T18.md](VALIDATION-T18.md#privacy-claims-verified).
+What Terminal stores, and when it may use the network. This applies to Terminal 2.0.x and 2.1.0. The 2.1.0 network claims are enforced in code and checked by automated tests (UPD-03, UPD-09, the frontend CSP test); an owner walkthrough confirmed the upgrade path on a Mac with Apple silicon. Monitoring of idle network traffic on a real install has not been independently recorded. Evidence for the 1.0 claims is in [VALIDATION-T18.md](VALIDATION-T18.md#privacy-claims-verified).
 
 ## What stays on the device
 

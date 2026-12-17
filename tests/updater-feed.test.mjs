@@ -95,3 +95,23 @@ test('the shipped key is the default and the feed host is the fixed stable relea
   assert.ok(compareVersions('2.1.0', '2.1.0-beta.1') > 0);
   assert.ok(compareVersions('2.10.0', '2.9.9') > 0);
 });
+
+test('a feed can offer only the verified targets; the rest stay on manual download', async () => {
+  const dir = release();
+  try {
+    const mac = 'darwin-aarch64-app';
+    const feed = JSON.parse(manifest(dir, '2.1.0', { UPDATER_TARGETS: mac }));
+    assert.deepEqual(Object.keys(feed.platforms), [mac]);
+    assert.match(await checkFeed(feed, { assets: dir, targets: mac, current: { version: '2.0.1' } }), /Feed OK: 2\.1\.0, 1 targets, 1 packages/);
+    // The full four-target manifest is not what was approved, and a subset is not a full release.
+    await assert.rejects(checkFeed(JSON.parse(manifest(dir)), { assets: dir, targets: mac }), /must list exactly: darwin-aarch64-app\./);
+    await assert.rejects(checkFeed(feed, { assets: dir }), /must list exactly/);
+    await assert.rejects(checkFeed(feed, { assets: dir, targets: 'windows-x86_64' }), /Unknown updater target: windows-x86_64/);
+    await assert.rejects(checkFeed(feed, { assets: dir, targets: ' , ' }), /at least one target/);
+    // SHA256SUMS still has to cover every published installer, offered or not.
+    writeFileSync(join(dir, 'SHA256SUMS'), readFileSync(join(dir, 'SHA256SUMS'), 'utf8').split('\n').filter(l => !l.endsWith('.msi')).join('\n'));
+    await assert.rejects(checkFeed(feed, { assets: dir, targets: mac }), /SHA256SUMS does not list/);
+    assert.match(manifestErrorWith(dir, { UPDATER_TARGETS: 'darwin-arm64' }), /Unknown updater target: darwin-arm64/);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+const manifestErrorWith = (dir, env) => { try { manifest(dir, '2.1.0', env); return ''; } catch (error) { return error.stderr; } };

@@ -84,7 +84,7 @@ Recover the singleton sound manager on the next interaction from suspended/inter
 
 After successful journal flushing, native fullscreen close first leaves fullscreen so the empty Space does not stay onscreen, waits for the transition, then hides the window and keeps the same capped close-sound tail as a windowed close. Windowed close hides immediately. Failed saves still prevent this exit path. Native device interruption and macOS Space behavior need the manual checks in MANUAL-TEST-62.md.
 
-## ADR-004: Integrated software updates (2.1.0, planned)
+## ADR-004: Integrated software updates (2.1.0)
 
 Status: accepted design for UPD-01–UPD-10 (#71–#80). Implementation follows the issue order in [BACKLOG-v2.1.md](BACKLOG-v2.1.md). Unhollowed 2's updater is the reference pattern; Terminal uses its own key pair, secrets and feed.
 

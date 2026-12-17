@@ -48,7 +48,7 @@ npx tauri signer sign -f ~/.tauri/terminal-updater.key --app-version 2.1.0 src-t
 **Key exposed** (or suspected). Act immediately:
 
 1. Delete both secrets from the `updater-signing` environment.
-2. Restore the previous `latest.json` on `updater-stable`, or remove it, so nothing new is offered ([RELEASE.md](RELEASE.md#updater-releases-from-210-planned)).
+2. Restore the previous `latest.json` on `updater-stable`, or remove it, so nothing new is offered ([RELEASE.md](RELEASE.md#updater-releases-from-210)).
 3. Generate a new key and update the app as for a lost key.
 4. Publish the new version for manual download only, and explain why in the release notes.
 

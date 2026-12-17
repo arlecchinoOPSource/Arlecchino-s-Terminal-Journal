@@ -57,7 +57,9 @@ jobs:
           fi
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p latest.json -D restore
           # The earlier release must still verify in full; only its version may be older.
-          node scripts/updater-feed.mjs restore/latest.json --release-tag "$RELEASE_TAG" --allow-older
+          # It keeps the targets it was promoted with (verified then), so read them from the manifest itself.
+          targets="$(node -p "Object.keys(require('./restore/latest.json').platforms).join(',')")"
+          node scripts/updater-feed.mjs restore/latest.json --release-tag "$RELEASE_TAG" --allow-older --targets "$targets"
           gh release upload "$FEED_TAG" --repo "$GITHUB_REPOSITORY" restore/latest.json --clobber
           curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$FEED_TAG/latest.json" -o served.json
           cmp served.json restore/latest.json
