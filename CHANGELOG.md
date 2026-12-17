@@ -2,6 +2,22 @@
 
 All notable changes to Terminal. Versions follow the app version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
 
+## 2.1.0 — Integrated Software Updates — December 17, 2026
+
+Install 2.1.0 by hand over 2.0.1, once. From 2.1.0 on, updates can be installed from Settings. The journal format is unchanged.
+
+**New**
+- **Settings → SOFTWARE**: see the installed version, then check for, download and install updates. Each step happens only when you choose it. There are no automatic checks, accounts or telemetry, and requests carry no writing or device data.
+- Updates install only after the journal is saved and safely closed. A failed save or a busy journal stops the install and keeps the draft open. After a restart, Terminal reports whether the update was installed.
+- Updates must be signed with Terminal's key, for this exact version, and come from Terminal's GitHub releases.
+- In-app installs are enabled for Macs with Apple silicon. Windows and Intel Macs report that they are up to date and get download-page guidance for later versions until those paths are verified.
+
+**Fixes**
+- If `journal.sqlite3` is missing but its WAL, SHM or `backups/` remain, Terminal no longer creates an empty journal in its place. It explains how to restore the file, and **Retry** reopens it.
+
+**Other**
+- Copyright is now © 2026 Candid Wonder Development Labs. The publisher name, app identifier and data location are unchanged.
+
 ## 2.0.1 — November 5, 2026
 
 **Fixes**

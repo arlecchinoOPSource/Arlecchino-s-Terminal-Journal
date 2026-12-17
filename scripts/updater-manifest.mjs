@@ -10,11 +10,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decode, embeddedPubkey, keyId, signedVersion, verifies } from "./minisign.mjs";
-import { TARGETS, assetNames, releaseBase, stableVersionProblem } from "./updater-feed.mjs";
+import { TARGETS, assetNames, offeredTargets, releaseBase, stableVersionProblem } from "./updater-feed.mjs";
 
 const [dir, version, notesFile] = process.argv.slice(2);
 // The release that holds the packages: v<version>, or an isolated dry-run release.
 const releaseTag = process.env.UPDATER_RELEASE_TAG ?? `v${version}`;
+// The targets to offer (comma-separated); unset offers all four. Unlisted platforms get manual guidance.
+let offered;
+try {
+  offered = offeredTargets(process.env.UPDATER_TARGETS);
+} catch (error) {
+  console.error(`Error: ${error.message}`);
+  process.exit(1);
+}
 
 function fail(message) {
   console.error(`Error: ${message}`);
@@ -47,7 +55,7 @@ const manifest = {
   notes: notesFile ? readFileSync(notesFile, "utf8").trim() : "",
   pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
   platforms: Object.fromEntries(
-    Object.entries(TARGETS).map(([target, kind]) => [target, { url: releaseBase(releaseTag) + encodeURIComponent(names[kind]), signature: signatures[kind] }]),
+    offered.map((target) => [target, TARGETS[target]]).map(([target, kind]) => [target, { url: releaseBase(releaseTag) + encodeURIComponent(names[kind]), signature: signatures[kind] }]),
   ),
 };
 console.log(JSON.stringify(manifest, null, 2));

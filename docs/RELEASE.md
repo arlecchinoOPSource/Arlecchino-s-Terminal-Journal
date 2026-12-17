@@ -41,7 +41,7 @@ Running the workflow manually (Actions → Release builds → Run workflow) buil
 
 ## Updater releases (from 2.1.0)
 
-UPD-08 (#78) automates this. The design is in [ARCHITECTURE.md ADR-004](ARCHITECTURE.md#adr-004-integrated-software-updates-210-planned), keys and custody are in [UPDATER_SIGNING.md](UPDATER_SIGNING.md), and the network policy is in [PRIVACY.md](PRIVACY.md). Every step that publishes waits for the owner's approval in the `updater-signing` environment. **Nothing in this section is run without separate owner authorization for that release (#80).**
+UPD-08 (#78) automates this. The design is in [ARCHITECTURE.md ADR-004](ARCHITECTURE.md#adr-004-integrated-software-updates-210), keys and custody are in [UPDATER_SIGNING.md](UPDATER_SIGNING.md), and the network policy is in [PRIVACY.md](PRIVACY.md). Every step that publishes waits for the owner's approval in the `updater-signing` environment. **Nothing in this section is run without separate owner authorization for that release (#80).**
 
 | Release asset | Feed keys |
 | --- | --- |
@@ -52,6 +52,10 @@ UPD-08 (#78) automates this. The design is in [ARCHITECTURE.md ADR-004](ARCHITEC
 | `SHA256SUMS`, `latest.json`, `BUILD-INFO-windows.txt`, `BUILD-INFO-macos.txt` | none |
 
 There is no bare `windows-x86_64` key, so an MSI install never receives the NSIS setup.
+
+**Offered targets.** Release publish has a `targets` input, which defaults to `darwin-aarch64-app`. The feed lists only those keys. Every installer is still published for manual download and listed in `SHA256SUMS`. A platform left out of the feed reports "current" when it is already on the offered version. For a newer version, it shows download-page guidance instead of installing. Add a target only after its in-app path has been verified (UPD-09). 2.1.0 offers `darwin-aarch64-app` only: the Windows NSIS and MSI paths and Intel Macs were not verified (#79).
+
+**Release notes** are read from `docs/release-notes/vX.Y.Z.md` at the commit the workflow runs from (normally `main`), not from the tag. Notes can then be finished after the packages are built and tested, without rebuilding them. A real release fails without them. They appear on the release page and as the update description in Settings.
 
 1. **Tag** an approved commit on `main` as `vX.Y.Z`. Use stable versions only: the stable feed rejects prereleases.
 2. **Windows.** Pushing the tag runs **Release builds**. After CI passes and the owner approves, it builds with the updater key (`createUpdaterArtifacts`). `scripts/stage-release.mjs` then checks every signature against the embedded key and version and renames the files. They go onto a **draft** release for the tag.

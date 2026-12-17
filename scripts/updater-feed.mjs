@@ -1,7 +1,7 @@
 // Checks an updater manifest before it may become the stable feed (UPD-08, #78; adapted from Unhollowed 2).
 //
 //   node scripts/updater-feed.mjs <manifest.json> [--current <feed.json>]
-//        [--release-tag <tag>] [--assets <folder>] [--allow-older]
+//        [--release-tag <tag>] [--assets <folder>] [--allow-older] [--targets <a,b>]
 //
 // Every package the manifest names is fetched anonymously from its public URL (or read from --assets, for
 // tests), checked against the release's SHA256SUMS and verified with the embedded key for the manifest's
@@ -36,6 +36,18 @@ export const TARGETS = {
   "windows-x86_64-nsis": "nsis",
   "windows-x86_64-msi": "msi",
 };
+/**
+ * The targets a feed offers. Empty means all four. A smaller set leaves the rest on manual download (the app
+ * reports `Manual` for a platform the feed does not list), so an unverified automatic path stays disabled.
+ */
+export function offeredTargets(list) {
+  if (!list) return Object.keys(TARGETS).sort();
+  const targets = [...new Set(list.split(",").map((t) => t.trim()).filter(Boolean))].sort();
+  const unknown = targets.filter((t) => !(t in TARGETS));
+  if (unknown.length) throw new Error(`Unknown updater target: ${unknown.join(", ")}.`);
+  if (!targets.length) throw new Error("A feed must offer at least one target.");
+  return targets;
+}
 export const releaseBase = (tag) => `https://github.com/${REPOSITORY}/releases/download/${tag}/`;
 
 /** SemVer 2.0 precedence: negative, zero, or positive, like a comparator. */
@@ -83,7 +95,7 @@ async function fetchPublic(url) {
   throw new Error(`${url} redirects too many times.`);
 }
 
-export async function checkFeed(manifest, { releaseTag, assets, current, allowOlder = false } = {}) {
+export async function checkFeed(manifest, { releaseTag, assets, current, allowOlder = false, targets: offered } = {}) {
   const { version, platforms } = manifest ?? {};
   const versionProblem = stableVersionProblem(version);
   if (versionProblem) throw new Error(versionProblem);
@@ -94,8 +106,8 @@ export async function checkFeed(manifest, { releaseTag, assets, current, allowOl
   const tag = releaseTag ?? `v${version}`;
   if (tag !== `v${version}` && tag !== `dry-run-v${version}`) throw new Error(`Release ${tag} does not hold version ${version}.`);
   const targets = Object.keys(platforms ?? {}).sort();
-  if (targets.join() !== Object.keys(TARGETS).sort().join())
-    throw new Error(`The manifest must list exactly: ${Object.keys(TARGETS).join(", ")}.`);
+  const expected = offeredTargets(offered);
+  if (targets.join() !== expected.join()) throw new Error(`The manifest must list exactly: ${expected.join(", ")}.`);
 
   const base = releaseBase(tag);
   const names = assetNames(version);
@@ -140,14 +152,14 @@ export async function checkFeed(manifest, { releaseTag, assets, current, allowOl
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { current: { type: "string" }, "release-tag": { type: "string" }, assets: { type: "string" }, "allow-older": { type: "boolean", default: false } },
+    options: { current: { type: "string" }, "release-tag": { type: "string" }, assets: { type: "string" }, "allow-older": { type: "boolean", default: false }, targets: { type: "string" } },
   });
   try {
     const [file] = positionals;
     if (!file) throw new Error("usage: updater-feed.mjs <manifest.json> [options]");
     const manifest = JSON.parse(readFileSync(file, "utf8"));
     const current = values.current && existsSync(values.current) ? JSON.parse(readFileSync(values.current, "utf8")) : undefined;
-    console.log(await checkFeed(manifest, { releaseTag: values["release-tag"], assets: values.assets, current, allowOlder: values["allow-older"] }));
+    console.log(await checkFeed(manifest, { releaseTag: values["release-tag"], assets: values.assets, current, allowOlder: values["allow-older"], targets: values.targets }));
   } catch (error) {
     console.error(`Error: ${error.message}`);
     process.exit(1);
