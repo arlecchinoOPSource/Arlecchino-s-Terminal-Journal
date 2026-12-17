@@ -936,6 +936,110 @@ mod tests {
         }
     }
 
+    // UPD-09: only the OS installer is stubbed at the native handoff boundary.
+    #[test]
+    fn update_retains_the_journal_and_accepts_the_next_offline_entry() {
+        use crate::journal as entries;
+        use crate::journal::Save;
+        use crate::{backup, preferences, storage};
+        use std::fs;
+
+        fn draft(number: u32) -> Save {
+            Save {
+                id: format!("00000000-0000-4000-8000-{number:012}"),
+                title: format!("Tala — {number}"),
+                schema_version: 1,
+                revision: 0,
+                content: json!({"type":"doc","content":[{"type":"paragraph","content":[
+                    {"type":"text","text":"Bukas 🌙","marks":[{"type":"bold"}]}
+                ]}]}),
+            }
+        }
+
+        let (dir, database) = journal("retention");
+        let path = dir.join("journal.sqlite3");
+        let marker = Marker {
+            path: marker_path(&dir),
+            from: "2.0.99".into(),
+        };
+        let file = dir.join("backups/before-restore-100.json");
+        let chosen = draft(1).id;
+        let before = {
+            let mut guard = database.lock().unwrap();
+            let db = guard.as_mut().unwrap();
+            for n in 1..=3 {
+                let entry = entries::save(db, draft(n)).unwrap().unwrap();
+                assert_eq!(entry.entry_number, i64::from(n));
+            }
+            entries::delete(db, &draft(2).id, 1).unwrap();
+            let mut edit = draft(3);
+            edit.revision = 1;
+            edit.title.push_str(" — 最後");
+            let saved = entries::save(db, edit).unwrap().unwrap();
+            assert_eq!(saved.revision, 2);
+            entries::select(db, Some(&chosen)).unwrap();
+            let prefs = preferences::Preferences {
+                font: "literata".into(),
+                font_size: 19,
+                writing_width: 640,
+                line_spacing: 180,
+            };
+            preferences::set(db, &prefs).unwrap();
+            assert_eq!(preferences::get(db).unwrap(), prefs);
+            // A fixed export time makes every field comparable across opens.
+            let snapshot = backup::export(db, 100).unwrap();
+            fs::create_dir(dir.join("backups")).unwrap();
+            fs::write(&file, &snapshot).unwrap();
+            snapshot
+        };
+        let (pending, verified) = ready();
+        let exit = AtomicBool::new(false);
+        let result = install(
+            &UpdateLock::default(),
+            &pending,
+            &verified,
+            &database,
+            &exit,
+            &marker,
+            |_, _| Ok(()),
+        );
+        assert!(matches!(result, InstallResult::Restarting { .. }));
+        assert!(exit.load(Ordering::SeqCst));
+        drop(database);
+
+        let mut db = storage::open(&path).unwrap();
+        assert!(matches!(
+            outcome(&marker.path, "2.1.0", true),
+            UpdateOutcome::Installed { .. }
+        ));
+        assert_eq!(backup::export(&db, 100).unwrap(), before);
+        assert_eq!(entries::last(&db).unwrap().unwrap().id, chosen);
+        let bytes = fs::read(&file).unwrap();
+        assert_eq!(bytes, before.as_bytes());
+        let parsed = backup::parse(&bytes).unwrap();
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].entry_number, 1);
+        assert_eq!(parsed.entries[1].entry_number, 3);
+        assert_eq!(parsed.next_entry_number, 4);
+        let offline = entries::save(&mut db, draft(4)).unwrap().unwrap();
+        assert_eq!(offline.entry_number, 4);
+        drop(db);
+
+        let db = storage::open(&path).unwrap();
+        assert_eq!(entries::last(&db).unwrap().unwrap().id, offline.id);
+        let after = backup::export(&db, 100).unwrap();
+        let mut expected = parsed;
+        expected.entries.push(offline);
+        expected.next_entry_number = 5;
+        assert_eq!(after, serde_json::to_string_pretty(&expected).unwrap());
+        let check: String = db
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn install_settles_the_journal_before_handoff_then_allows_the_restart() {
         let (dir, database) = journal("settle");
