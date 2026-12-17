@@ -52,6 +52,11 @@ jobs:
           ref: ${{ inputs.tag }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Use the release checks from the workflow commit
+        # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2
@@ -122,6 +127,11 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
+      - name: Use the release checks from the workflow commit
+        # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2
@@ -165,6 +175,11 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
+      - name: Use the release checks from the workflow commit
+        # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2

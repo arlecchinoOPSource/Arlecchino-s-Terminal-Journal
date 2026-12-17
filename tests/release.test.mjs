@@ -105,4 +105,6 @@ test('the stable feed offers only the verified targets unless the owner names mo
   // Notes for a real release are required and come from the workflow's own commit, not the older tag.
   assert.match(publish, /git show "\$GITHUB_SHA:docs\/release-notes\/\$TAG\.md"/);
   assert.match(read('.github/workflows/updater-feed-withdraw.yml'), /--allow-older --targets "\$targets"/);
+  // Jobs check out the older tag, so the checks that know --targets must come from the workflow commit.
+  assert.equal(publish.match(/git checkout FETCH_HEAD -- scripts\/updater-feed\.mjs scripts\/updater-manifest\.mjs scripts\/minisign\.mjs/g)?.length, 3);
 });
