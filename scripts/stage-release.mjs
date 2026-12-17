@@ -24,7 +24,12 @@ const found = new Set(Object.values(versions()));
 if (found.size !== 1) fail("package.json, tauri.conf.json and Cargo.toml disagree on the version.");
 const [version] = found;
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-if (git("status", "--porcelain", "--untracked-files=no")) fail("Commit or discard changes to tracked files before staging a release.");
+const dirty = git("status", "--porcelain", "--untracked-files=no");
+if (dirty) {
+  // Name what changed (paths and line counts only), so a build step that rewrites a tracked file can be found.
+  console.error(`${dirty}\n${git("diff", "--stat")}`);
+  fail("Commit or discard changes to tracked files before staging a release.");
+}
 const commit = process.env.GITHUB_SHA ?? git("rev-parse", "HEAD");
 
 const names = assetNames(version);
