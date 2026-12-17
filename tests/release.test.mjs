@@ -107,4 +107,6 @@ test('the stable feed offers only the verified targets unless the owner names mo
   assert.match(read('.github/workflows/updater-feed-withdraw.yml'), /--allow-older --targets "\$targets"/);
   // Jobs check out the older tag, so the checks that know --targets must come from the workflow commit.
   assert.equal(publish.match(/git checkout FETCH_HEAD -- scripts\/updater-feed\.mjs scripts\/updater-manifest\.mjs scripts\/minisign\.mjs/g)?.length, 3);
+  // A shallow fetch would turn verify's full clone shallow and fail its on-main ancestry check.
+  assert.doesNotMatch(publish, /git fetch [^\n]*--depth[^\n]*\$GITHUB_SHA/);
 });

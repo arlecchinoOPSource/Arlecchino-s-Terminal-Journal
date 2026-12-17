@@ -55,7 +55,7 @@ jobs:
       - name: Use the release checks from the workflow commit
         # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
         run: |
-          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA" # not --depth: it would make a full clone shallow and break the on-main check
           git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
@@ -130,7 +130,7 @@ jobs:
       - name: Use the release checks from the workflow commit
         # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
         run: |
-          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA" # not --depth: it would make a full clone shallow and break the on-main check
           git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
@@ -178,7 +178,7 @@ jobs:
       - name: Use the release checks from the workflow commit
         # The tag pins the packages and the embedded key; the checks come from main, where this workflow runs.
         run: |
-          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA" # not --depth: it would make a full clone shallow and break the on-main check
           git checkout FETCH_HEAD -- scripts/updater-feed.mjs scripts/updater-manifest.mjs scripts/minisign.mjs
       - uses: actions/setup-node@v7
         with:
